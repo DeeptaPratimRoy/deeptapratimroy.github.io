@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -7,359 +6,243 @@
 <meta name="theme-color" content="#ffffff">
 <title>PathTrace</title>
 
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link href="https://unpkg.com/maplibre-gl@5.6.2/dist/maplibre-gl.css" rel="stylesheet">
+<script src="https://unpkg.com/maplibre-gl@5.6.2/dist/maplibre-gl.js"></script>
 
 <style>
-* {
-    margin: 0;
-    padding: 0;
-    box-sizing: border-box;
+*{margin:0;padding:0;box-sizing:border-box}
+
+body{
+    font-family:Arial,sans-serif;
+    background:#f5f7fa;
+    color:#202938;
 }
 
-body {
-    font-family: Arial, sans-serif;
-    background: #f5f7fa;
-    color: #202938;
+header{
+    height:62px;
+    background:white;
+    border-bottom:1px solid #e5e9ef;
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+    padding:0 20px;
 }
 
-header {
-    height: 62px;
-    background: white;
-    border-bottom: 1px solid #e5e9ef;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 0 20px;
+header h2{color:#2563eb}
+
+nav{display:flex;gap:7px}
+
+button{
+    border:0;
+    border-radius:7px;
+    padding:11px 15px;
+    cursor:pointer;
+    font-size:14px;
+    touch-action:manipulation;
 }
 
-header h2 {
-    color: #2563eb;
+button:disabled{opacity:.5;cursor:not-allowed}
+
+nav button{background:transparent;color:#475569}
+nav button.active{background:#eff6ff;color:#2563eb}
+
+.primary{background:#2563eb;color:white}
+.secondary{background:#e5e7eb;color:#374151}
+.danger{background:#fee2e2;color:#b91c1c}
+
+main{
+    max-width:1200px;
+    margin:24px auto;
+    padding:0 16px;
 }
 
-nav {
-    display: flex;
-    gap: 7px;
+.page{display:none}
+.page.active{display:block}
+
+.heading{margin-bottom:17px}
+.heading h1{font-size:24px;margin-bottom:6px}
+.heading p,.status{color:#64748b;font-size:14px}
+
+.panel{
+    background:white;
+    border:1px solid #e5e9ef;
+    border-radius:10px;
+    padding:16px;
+    margin-bottom:14px;
 }
 
-button {
-    border: 0;
-    border-radius: 7px;
-    padding: 11px 15px;
-    cursor: pointer;
-    font-size: 14px;
-    touch-action: manipulation;
+.toolbar{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:12px;
+    flex-wrap:wrap;
 }
 
-button:disabled {
-    opacity: .5;
-    cursor: not-allowed;
+.status strong{color:#2563eb}
+
+.map-panel{
+    position:relative;
+    background:white;
+    border:1px solid #e5e9ef;
+    border-radius:10px;
+    padding:7px;
+    margin-bottom:14px;
 }
 
-nav button {
-    background: transparent;
-    color: #475569;
+.map{
+    height:470px;
+    width:100%;
+    border-radius:8px;
+    background:#e9eef3;
+    overflow:hidden;
 }
 
-nav button.active {
-    background: #eff6ff;
-    color: #2563eb;
+.map-btn{
+    position:absolute;
+    right:17px;
+    z-index:5;
+    width:43px;
+    height:43px;
+    padding:0;
+    border-radius:50%;
+    background:white;
+    color:#475569;
+    font-size:21px;
+    box-shadow:0 2px 8px #0004;
 }
 
-.primary {
-    background: #2563eb;
-    color: white;
+.map-btn.locate{bottom:22px}
+.map-btn.fit{bottom:73px}
+.map-btn.on{background:#2563eb;color:white}
+
+.toast{
+    position:absolute;
+    left:50%;
+    top:16px;
+    transform:translateX(-50%);
+    z-index:5;
+    background:#1e293ddd;
+    color:white;
+    padding:8px 13px;
+    border-radius:20px;
+    font-size:13px;
+    display:none;
+    pointer-events:none;
+    max-width:90%;
+    text-align:center;
 }
 
-.secondary {
-    background: #e5e7eb;
-    color: #374151;
+.stats{display:flex;gap:30px;flex-wrap:wrap}
+.stat p{font-size:12px;color:#64748b;margin-bottom:5px}
+.stat h3{font-size:17px}
+
+#directionText,#retraceDirection{color:#2563eb}
+#progressText{font-size:14px;color:#475569;line-height:1.5}
+
+.route-list{
+    display:grid;
+    grid-template-columns:repeat(auto-fill,minmax(245px,1fr));
+    gap:13px;
 }
 
-.danger {
-    background: #fee2e2;
-    color: #b91c1c;
+.route-card{
+    background:white;
+    border:1px solid #e5e9ef;
+    border-radius:10px;
+    padding:18px;
 }
 
-main {
-    max-width: 1200px;
-    margin: 24px auto;
-    padding: 0 16px;
+.route-card h3{overflow-wrap:anywhere;margin-bottom:9px}
+.route-card p{font-size:13px;color:#64748b;margin-bottom:7px}
+.route-card button{width:100%;margin-top:9px}
+
+.empty{
+    background:white;
+    border:1px dashed #cbd5e1;
+    padding:28px;
+    border-radius:10px;
+    color:#64748b;
+    text-align:center;
 }
 
-.page {
-    display: none;
+.modal-overlay{
+    display:none;
+    position:fixed;
+    inset:0;
+    background:#0007;
+    align-items:center;
+    justify-content:center;
+    z-index:2000;
+    padding:15px;
 }
 
-.page.active {
-    display: block;
+.modal{
+    background:white;
+    width:100%;
+    max-width:400px;
+    border-radius:12px;
+    padding:23px;
 }
 
-.heading {
-    margin-bottom: 17px;
+.modal h2{margin-bottom:10px}
+.modal p{color:#64748b;font-size:14px;margin-bottom:16px}
+
+.modal input{
+    width:100%;
+    padding:12px;
+    border:1px solid #cbd5e1;
+    border-radius:7px;
+    margin-bottom:16px;
 }
 
-.heading h1 {
-    font-size: 24px;
-    margin-bottom: 6px;
+.modal-actions{display:flex;justify-content:flex-end;gap:9px}
+
+/* User location marker */
+
+.user-marker{
+    width:34px;
+    height:34px;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    position:relative;
 }
 
-.heading p,
-.status {
-    color: #64748b;
-    font-size: 14px;
+.user-marker .arrow{
+    width:0;
+    height:0;
+    border-left:9px solid transparent;
+    border-right:9px solid transparent;
+    border-bottom:25px solid #1769ed;
+    filter:drop-shadow(0 1px 2px #0007);
+    transform-origin:50% 65%;
 }
 
-.panel {
-    background: white;
-    border: 1px solid #e5e9ef;
-    border-radius: 10px;
-    padding: 16px;
-    margin-bottom: 14px;
+.user-marker .dot{
+    position:absolute;
+    width:10px;
+    height:10px;
+    border-radius:50%;
+    background:white;
+    border:2px solid #1769ed;
+    bottom:0;
 }
 
-.toolbar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    flex-wrap: wrap;
+.maplibregl-ctrl-attrib{
+    font-size:10px!important;
 }
 
-.status strong {
-    color: #2563eb;
-}
-
-.map-panel {
-    position: relative;
-    background: white;
-    border: 1px solid #e5e9ef;
-    border-radius: 10px;
-    padding: 7px;
-    margin-bottom: 14px;
-}
-
-#map,
-#detailMap {
-    height: 470px;
-    width: 100%;
-    border-radius: 8px;
-    background: #e9eef3;
-}
-
-.map-btn {
-    position: absolute;
-    right: 17px;
-    z-index: 1000;
-    width: 43px;
-    height: 43px;
-    padding: 0;
-    border-radius: 50%;
-    background: white;
-    color: #475569;
-    font-size: 21px;
-    box-shadow: 0 2px 8px #0004;
-}
-
-.map-btn.locate {
-    bottom: 22px;
-}
-
-.map-btn.fit {
-    bottom: 73px;
-}
-
-.map-btn.on {
-    background: #2563eb;
-    color: white;
-}
-
-.toast {
-    position: absolute;
-    left: 50%;
-    top: 16px;
-    transform: translateX(-50%);
-    z-index: 1000;
-    background: #1e293ddd;
-    color: white;
-    padding: 8px 13px;
-    border-radius: 20px;
-    font-size: 13px;
-    display: none;
-    pointer-events: none;
-    max-width: 90%;
-    text-align: center;
-}
-
-.stats {
-    display: flex;
-    gap: 30px;
-    flex-wrap: wrap;
-}
-
-.stat p {
-    font-size: 12px;
-    color: #64748b;
-    margin-bottom: 5px;
-}
-
-.stat h3 {
-    font-size: 17px;
-}
-
-#directionText,
-#retraceDirection {
-    color: #2563eb;
-}
-
-#progressText {
-    font-size: 14px;
-    color: #475569;
-    line-height: 1.5;
-}
-
-.route-list {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(245px, 1fr));
-    gap: 13px;
-}
-
-.route-card {
-    background: white;
-    border: 1px solid #e5e9ef;
-    border-radius: 10px;
-    padding: 18px;
-}
-
-.route-card h3 {
-    overflow-wrap: anywhere;
-    margin-bottom: 9px;
-}
-
-.route-card p {
-    font-size: 13px;
-    color: #64748b;
-    margin-bottom: 7px;
-}
-
-.route-card button {
-    width: 100%;
-    margin-top: 9px;
-}
-
-.empty {
-    background: white;
-    border: 1px dashed #cbd5e1;
-    padding: 28px;
-    border-radius: 10px;
-    color: #64748b;
-    text-align: center;
-}
-
-.modal-overlay {
-    display: none;
-    position: fixed;
-    inset: 0;
-    background: #0007;
-    align-items: center;
-    justify-content: center;
-    z-index: 2000;
-    padding: 15px;
-}
-
-.modal {
-    background: white;
-    width: 100%;
-    max-width: 400px;
-    border-radius: 12px;
-    padding: 23px;
-}
-
-.modal h2 {
-    margin-bottom: 10px;
-}
-
-.modal p {
-    color: #64748b;
-    font-size: 14px;
-    margin-bottom: 16px;
-}
-
-.modal input {
-    width: 100%;
-    padding: 12px;
-    border: 1px solid #cbd5e1;
-    border-radius: 7px;
-    margin-bottom: 16px;
-}
-
-.modal-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 9px;
-}
-
-.nav-marker {
-    width: 32px;
-    height: 32px;
-    border-radius: 50%;
-    background: #2563eb;
-    border: 3px solid white;
-    box-shadow: 0 1px 8px #0006;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-
-.nav-arrow {
-    color: white;
-    font-size: 19px;
-    line-height: 1;
-    display: block;
-    will-change: transform;
-}
-
-@media(max-width:600px) {
-    header {
-        height: 58px;
-        padding: 0 10px;
-    }
-
-    header h2 {
-        font-size: 19px;
-    }
-
-    nav button {
-        padding: 9px 10px;
-        font-size: 12px;
-    }
-
-    main {
-        margin: 16px auto;
-        padding: 0 9px;
-    }
-
-    .heading h1 {
-        font-size: 21px;
-    }
-
-    #map,
-    #detailMap {
-        height: 55vh;
-        min-height: 340px;
-        max-height: 520px;
-    }
-
-    .panel {
-        padding: 13px;
-    }
-
-    .stats {
-        gap: 18px;
-    }
-
-    .stat h3 {
-        font-size: 15px;
-    }
+@media(max-width:600px){
+    header{height:58px;padding:0 10px}
+    header h2{font-size:19px}
+    nav button{padding:9px 10px;font-size:12px}
+    main{margin:16px auto;padding:0 9px}
+    .heading h1{font-size:21px}
+    .map{height:55vh;min-height:340px;max-height:520px}
+    .panel{padding:13px}
+    .stats{gap:18px}
+    .stat h3{font-size:15px}
 }
 </style>
 </head>
@@ -368,7 +251,6 @@ main {
 
 <header>
     <h2>PathTrace</h2>
-
     <nav>
         <button id="dashboardNav" class="active">Dashboard</button>
         <button id="trackingNav">Tracking</button>
@@ -378,7 +260,6 @@ main {
 <main>
 
 <section id="dashboardPage" class="page active">
-
     <div class="heading">
         <h1>My Saved Routes</h1>
         <p>Access your recorded journeys.</p>
@@ -389,2120 +270,1397 @@ main {
             <h3>Saved Routes</h3>
             <p class="status" id="routeCount">Loading...</p>
         </div>
-
-        <button class="primary" id="newTrackingBtn">
-            + New Tracking
-        </button>
+        <button class="primary" id="newTrackingBtn">+ New Tracking</button>
     </div>
 
     <div class="route-list" id="routeList"></div>
-
 </section>
 
 
 <section id="trackingPage" class="page">
-
     <div class="heading">
         <h1>Live Tracking</h1>
         <p>Record your actual movement.</p>
     </div>
 
     <div class="panel toolbar">
-
-        <p class="status">
-            Status:
-            <strong id="trackingStatus">Not Started</strong>
-        </p>
-
+        <p class="status">Status: <strong id="trackingStatus">Not Started</strong></p>
         <div>
-            <button class="primary" id="startBtn">
-                Start Tracking
-            </button>
-
-            <button class="danger" id="stopBtn" disabled>
-                Stop Tracking
-            </button>
+            <button class="primary" id="startBtn">Start Tracking</button>
+            <button class="danger" id="stopBtn" disabled>Stop Tracking</button>
         </div>
-
     </div>
 
     <div class="map-panel">
-        <div id="map"></div>
-
+        <div id="map" class="map"></div>
         <div class="toast" id="toastTrack"></div>
-
-        <button class="map-btn locate on" id="locateTrack">
-            ◎
-        </button>
+        <button class="map-btn locate on" id="locateTrack">◎</button>
     </div>
 
     <div class="panel stats">
-
         <div class="stat">
             <p>Recorded Points</p>
             <h3 id="pointCount">0</h3>
         </div>
-
         <div class="stat">
             <p>GPS Accuracy</p>
             <h3 id="accuracy">--</h3>
         </div>
-
         <div class="stat">
             <p>Direction</p>
             <h3 id="directionText">Waiting for GPS</h3>
         </div>
-
     </div>
-
 </section>
 
 
 <section id="detailPage" class="page">
-
     <div class="heading">
         <h1 id="detailName">Route Details</h1>
         <p id="detailDate"></p>
     </div>
 
     <div class="panel toolbar">
-
-        <p class="status" id="detailPoints">
-            Recorded points: 0
-        </p>
-
+        <p class="status" id="detailPoints">Recorded points: 0</p>
         <div>
             <button class="secondary" id="backBtn">Back</button>
-
-            <button class="primary" id="retraceBtn">
-                Start Retracing
-            </button>
+            <button class="primary" id="retraceBtn">Start Retracing</button>
         </div>
-
     </div>
 
-    <div class="panel toolbar" id="progressPanel"
-         style="display:none">
-
+    <div class="panel toolbar" id="progressPanel" style="display:none">
         <div>
             <h3>Return Navigation</h3>
-
-            <p class="status" id="progressText">
-                Waiting for GPS...
-            </p>
+            <p class="status" id="progressText">Waiting for GPS...</p>
         </div>
-
-        <button class="danger" id="stopRetraceBtn">
-            Stop Retracing
-        </button>
-
+        <button class="danger" id="stopRetraceBtn">Stop Retracing</button>
     </div>
 
     <div class="map-panel">
-
-        <div id="detailMap"></div>
-
+        <div id="detailMap" class="map"></div>
         <div class="toast" id="toastDetail"></div>
-
         <button class="map-btn fit" id="fitRoute">⤢</button>
-
-        <button class="map-btn locate" id="locateDetail">
-            ◎
-        </button>
-
+        <button class="map-btn locate" id="locateDetail">◎</button>
     </div>
 
     <div class="panel stats">
-
         <div class="stat">
             <p>Your Direction</p>
             <h3 id="retraceDirection">Waiting for GPS</h3>
         </div>
-
         <div class="stat">
             <p>Distance from route</p>
             <h3 id="distanceFromRoute">--</h3>
         </div>
-
     </div>
-
 </section>
 
 </main>
 
 
 <div class="modal-overlay" id="saveModal">
-
     <div class="modal">
-
         <h2>Save this route?</h2>
-
         <p>Enter a name for your recorded journey.</p>
-
-        <input
-            id="routeName"
-            maxlength="80"
-            placeholder="Example: Home to College"
-        >
-
+        <input id="routeName" maxlength="80" placeholder="Example: Home to College">
         <div class="modal-actions">
-
-            <button class="secondary" id="cancelBtn">
-                Don't Save
-            </button>
-
-            <button class="primary" id="saveBtn">
-                Save Route
-            </button>
-
+            <button class="secondary" id="cancelBtn">Don't Save</button>
+            <button class="primary" id="saveBtn">Save Route</button>
         </div>
-
     </div>
-
 </div>
 
 
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-
 <script>
-
-// ==========================================
+// ==================================================
 // 1. HELPERS
-// ==========================================
+// ==================================================
 
 const $ = id => document.getElementById(id);
 
-const clamp = (value, min, max) =>
-    Math.max(min, Math.min(max, value));
+const clamp = (v,min,max) => Math.max(min,Math.min(max,v));
 
+const rad = value => value * Math.PI / 180;
 
-// ==========================================
-// 2. DATABASE
-// ==========================================
+function distanceBetween(a,b){
+    const R=6371000;
+    const lat1=rad(a[0]),lat2=rad(b[0]);
+    const dLat=rad(b[0]-a[0]);
+    const dLng=rad(b[1]-a[1]);
 
-let db = null;
+    const x=Math.sin(dLat/2)**2+
+        Math.cos(lat1)*Math.cos(lat2)*Math.sin(dLng/2)**2;
 
-const dbRequest = indexedDB.open("PathTraceDB", 1);
-
-dbRequest.onupgradeneeded = event => {
-
-    const database = event.target.result;
-
-    if (!database.objectStoreNames.contains("routes")) {
-
-        database.createObjectStore("routes", {
-            keyPath: "id",
-            autoIncrement: true
-        });
-
-    }
-
-};
-
-dbRequest.onsuccess = event => {
-
-    db = event.target.result;
-
-    loadRoutes();
-
-};
-
-dbRequest.onerror = () => {
-
-    alert("Database connection failed.");
-
-};
-
-
-// ==========================================
-// 3. MAPS
-// ==========================================
-
-const initialCenter = [22.35, 88.43];
-
-const mapOpts = {
-    zoomControl: true,
-    preferCanvas: true,
-    zoomAnimation: false,
-    fadeAnimation: false
-};
-
-const map = L.map("map", mapOpts)
-    .setView(initialCenter, 15);
-
-const detailMap = L.map("detailMap", mapOpts)
-    .setView(initialCenter, 15);
-
-const tileUrl =
-    "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
-
-const tileOpts = {
-    attribution: "&copy; OpenStreetMap contributors",
-    maxZoom: 19,
-    keepBuffer: 3,
-    updateWhenZooming: false,
-    updateWhenIdle: true
-};
-
-L.tileLayer(tileUrl, tileOpts).addTo(map);
-
-L.tileLayer(tileUrl, tileOpts).addTo(detailMap);
-
-
-// ==========================================
-// 4. MAP CONTEXT
-// ==========================================
-
-function makeCtx(m, btn, toastEl) {
-
-    return {
-        map: m,
-        marker: null,
-        arrow: null,
-        follow: true,
-        target: null,
-        display: null,
-        heading: 0,
-        displayHeading: 0,
-        locateBtn: btn,
-        toastEl,
-        lastPan: 0,
-        centered: false,
-        toastTimer: null
-    };
-
+    return 2*R*Math.atan2(Math.sqrt(x),Math.sqrt(1-x));
 }
 
-const trackCtx = makeCtx(
-    map,
-    $("locateTrack"),
-    $("toastTrack")
-);
+function bearingBetween(a,b){
+    const lat1=rad(a[0]);
+    const lat2=rad(b[0]);
+    const dLng=rad(b[1]-a[1]);
 
-const detailCtx = makeCtx(
-    detailMap,
-    $("locateDetail"),
-    $("toastDetail")
-);
+    const y=Math.sin(dLng)*Math.cos(lat2);
+    const x=Math.cos(lat1)*Math.sin(lat2)-
+        Math.sin(lat1)*Math.cos(lat2)*Math.cos(dLng);
+
+    return (Math.atan2(y,x)*180/Math.PI+360)%360;
+}
+
+function directionName(deg){
+    return [
+        "North","North-East","East","South-East",
+        "South","South-West","West","North-West"
+    ][Math.round(deg/45)%8];
+}
+
+function smoothAngle(current,target,factor){
+    const diff=((target-current+540)%360)-180;
+    return (current+diff*factor+360)%360;
+}
 
 
-[trackCtx, detailCtx].forEach(ctx => {
+// ==================================================
+// 2. DATABASE
+// Keep the same database and store as your old app.
+// ==================================================
 
-    ctx.map.on("dragstart", () => {
+let db=null;
+let databaseReady=false;
 
-        setFollow(ctx, false);
+const dbRequest=indexedDB.open("PathTraceDB",1);
 
-    });
+dbRequest.onupgradeneeded=event=>{
+    const database=event.target.result;
 
+    if(!database.objectStoreNames.contains("routes")){
+        database.createObjectStore("routes",{
+            keyPath:"id",
+            autoIncrement:true
+        });
+    }
+};
+
+dbRequest.onsuccess=event=>{
+    db=event.target.result;
+    databaseReady=true;
+    loadRoutes();
+};
+
+dbRequest.onerror=()=>{
+    alert("Database connection failed.");
+};
+
+
+// ==================================================
+// 3. MAP INITIALISATION
+// ==================================================
+
+const initialCenter=[88.43,22.35];
+
+// Free vector map style. No API key required.
+const mapStyle="https://tiles.openfreemap.org/styles/liberty";
+
+const mapOptions={
+    style:mapStyle,
+    center:initialCenter,
+    zoom:15,
+    pitch:48,
+    bearing:0,
+    attributionControl:true,
+    antialias:true
+};
+
+const map=new maplibregl.Map({
+    container:"map",
+    ...mapOptions
 });
 
+const detailMap=new maplibregl.Map({
+    container:"detailMap",
+    ...mapOptions
+});
 
-function setFollow(ctx, on) {
+map.addControl(new maplibregl.NavigationControl({
+    visualizePitch:true
+}),"top-left");
 
-    ctx.follow = on;
+detailMap.addControl(new maplibregl.NavigationControl({
+    visualizePitch:true
+}),"top-left");
 
-    ctx.locateBtn.classList.toggle("on", on);
 
+// ==================================================
+// 4. MAP SOURCES AND LAYERS
+// ==================================================
+
+function emptyFeature(){
+    return {
+        type:"Feature",
+        geometry:{
+            type:"LineString",
+            coordinates:[]
+        },
+        properties:{}
+    };
+}
+
+function lineFeature(points){
+    return {
+        type:"Feature",
+        geometry:{
+            type:"LineString",
+            coordinates:points.map(p=>[p[1],p[0]])
+        },
+        properties:{}
+    };
+}
+
+function addLineSource(m,id,color,width){
+    if(m.getSource(id)) return;
+
+    m.addSource(id,{
+        type:"geojson",
+        data:emptyFeature()
+    });
+
+    m.addLayer({
+        id:id+"-line",
+        type:"line",
+        source:id,
+        layout:{
+            "line-cap":"round",
+            "line-join":"round"
+        },
+        paint:{
+            "line-color":color,
+            "line-width":width,
+            "line-opacity":0.95
+        }
+    });
+}
+
+function setLine(m,id,points){
+    const source=m.getSource(id);
+    if(!source) return;
+    source.setData(lineFeature(points));
+}
+
+function setupMapLayers(m){
+    addLineSource(m,"tracking-outline","#ffffff",10);
+    addLineSource(m,"tracking-route","#075be8",6);
+
+    addLineSource(m,"saved-route","#2563eb",6);
+    addLineSource(m,"remaining-route","#16a34a",7);
+    addLineSource(m,"completed-route","#94a3b8",6);
+}
+
+map.on("load",()=>{
+    setupMapLayers(map);
+    mapReady.track=true;
+});
+
+detailMap.on("load",()=>{
+    setupMapLayers(detailMap);
+    mapReady.detail=true;
+});
+
+const mapReady={
+    track:false,
+    detail:false
+};
+
+
+// ==================================================
+// 5. APPLICATION STATE
+// ==================================================
+
+let currentPage="dashboard";
+let watchID=null;
+let wakeLock=null;
+
+let recording=false;
+let routeCoordinates=[];
+let selectedRoute=null;
+
+let isRetracing=false;
+let reverseCoordinates=[];
+let progressIndex=0;
+
+let lastFix=null;
+let previousGPS=null;
+let lastHeading=null;
+let filteredPoint=null;
+let lastRecordedAt=0;
+
+let pendingSave=false;
+
+let lastCameraUpdate=0;
+let lastCameraBearing={track:0,detail:0};
+
+let trackMarker=null;
+let detailMarker=null;
+
+let lastRetracePosition=null;
+
+
+// ==================================================
+// 6. LOCATION MARKERS
+// ==================================================
+
+function createUserMarker(m){
+    const element=document.createElement("div");
+    element.className="user-marker";
+
+    element.innerHTML=`
+        <div class="arrow"></div>
+        <div class="dot"></div>
+    `;
+
+    return new maplibregl.Marker({
+        element,
+        anchor:"center"
+    }).setLngLat(initialCenter).addTo(m);
+}
+
+function getMarker(ctx){
+    if(ctx.marker) return ctx.marker;
+
+    ctx.marker=createUserMarker(ctx.map);
+    return ctx.marker;
+}
+
+function updateMarker(ctx,coords){
+    const marker=getMarker(ctx);
+    marker.setLngLat([coords[1],coords[0]]);
+}
+
+function updateArrow(ctx,heading){
+    if(!ctx.marker) return;
+
+    // The map rotates to heading-up. Keep the marker arrow
+    // pointing towards the top of the screen.
+    const arrow=ctx.marker.getElement().querySelector(".arrow");
+    if(arrow) arrow.style.transform="rotate(0deg)";
 }
 
 
-function toast(ctx, message, duration = 2500) {
+// ==================================================
+// 7. MAP CONTEXTS
+// ==================================================
 
-    ctx.toastEl.textContent = message;
+function makeCtx(m,button,toastEl,name){
+    return {
+        map:m,
+        marker:null,
+        follow:true,
+        target:null,
+        display:null,
+        heading:0,
+        displayHeading:0,
+        locateBtn:button,
+        toastEl,
+        name,
+        lastPan:0,
+        centered:false,
+        toastTimer:null
+    };
+}
 
-    ctx.toastEl.style.display = "block";
+const trackCtx=makeCtx(map,$("locateTrack"),$("toastTrack"),"track");
+const detailCtx=makeCtx(detailMap,$("locateDetail"),$("toastDetail"),"detail");
+
+function setFollow(ctx,on){
+    ctx.follow=on;
+    ctx.locateBtn.classList.toggle("on",on);
+}
+
+function toast(ctx,message,duration=2500){
+    ctx.toastEl.textContent=message;
+    ctx.toastEl.style.display="block";
 
     clearTimeout(ctx.toastTimer);
 
-    ctx.toastTimer = setTimeout(() => {
-
-        ctx.toastEl.style.display = "none";
-
-    }, duration);
-
+    ctx.toastTimer=setTimeout(()=>{
+        ctx.toastEl.style.display="none";
+    },duration);
 }
 
-
-// ==========================================
-// 5. APPLICATION STATE
-// ==========================================
-
-let currentPage = "dashboard";
-
-let watchID = null;
-
-let wakeLock = null;
-
-let recording = false;
-
-let routeCoordinates = [];
-
-let trackingLine = null;
-
-let trackingOutline = null;
-
-let selectedRoute = null;
-
-let detailOriginalLine = null;
-
-let remainingLine = null;
-
-let completedLine = null;
-
-let isRetracing = false;
-
-let reverseCoordinates = [];
-
-let progressIndex = 0;
-
-let lastFix = null;
-
-let previousGPS = null;
-
-let lastHeading = null;
-
-let pendingSave = false;
-
-let lastRecordedAt = 0;
-
-let filteredPoint = null;
-
-let lastRetracePosition = null;
-
-let lastRetraceUpdate = 0;
-
-
-// ==========================================
-// 6. LOCATION MARKER
-// ==========================================
-
-function navIcon() {
-
-    return L.divIcon({
-
-        className: "",
-
-        html:
-            '<div class="nav-marker">' +
-            '<span class="nav-arrow">▲</span>' +
-            '</div>',
-
-        iconSize: [32, 32],
-
-        iconAnchor: [16, 16]
-
+[trackCtx,detailCtx].forEach(ctx=>{
+    ctx.map.on("dragstart",()=>{
+        setFollow(ctx,false);
     });
-
-}
-
-
-function ensureMarker(ctx) {
-
-    if (ctx.marker || !ctx.display) return;
-
-    ctx.marker = L.marker(ctx.display, {
-
-        icon: navIcon(),
-
-        zIndexOffset: 1000,
-
-        interactive: false
-
-    }).addTo(ctx.map);
-
-    ctx.arrow =
-        ctx.marker.getElement().querySelector(".nav-arrow");
-
-}
+});
 
 
-function resetMarker(ctx) {
+// ==================================================
+// 8. CAMERA FOLLOW AND SMOOTHING
+// ==================================================
 
-    if (ctx.marker) {
+function updateCamera(ctx,now){
+    if(!ctx.target) return;
 
-        ctx.map.removeLayer(ctx.marker);
-
+    if(!ctx.display){
+        ctx.display=ctx.target.slice();
     }
 
-    ctx.marker = null;
+    // Smoothly interpolate the displayed position.
+    const distance=distanceBetween(ctx.display,ctx.target);
 
-    ctx.arrow = null;
+    const factor=distance>30?0.35:0.18;
 
-    ctx.display = null;
+    ctx.display[0]+=(ctx.target[0]-ctx.display[0])*factor;
+    ctx.display[1]+=(ctx.target[1]-ctx.display[1])*factor;
 
-    ctx.target = null;
+    ctx.displayHeading=smoothAngle(
+        ctx.displayHeading,
+        ctx.heading,
+        0.12
+    );
 
-    ctx.centered = false;
+    updateMarker(ctx,ctx.display);
+    updateArrow(ctx,ctx.displayHeading);
 
-}
+    // Limit expensive camera updates.
+    if(ctx.follow && now-ctx.lastPan>100){
+        ctx.lastPan=now;
 
-
-function activeCtx() {
-
-    if (currentPage === "tracking") return trackCtx;
-
-    if (currentPage === "detail") return detailCtx;
-
-    return null;
-
-}
-
-
-// ==========================================
-// 7. SMOOTH MARKER ANIMATION
-// ==========================================
-
-function animateMarker() {
-
-    const ctx = activeCtx();
-
-    if (ctx && ctx.target) {
-
-        if (!ctx.display) {
-
-            ctx.display = ctx.target.slice();
-
-        }
-
-        ensureMarker(ctx);
-
-        const dLat =
-            ctx.target[0] - ctx.display[0];
-
-        const dLng =
-            ctx.target[1] - ctx.display[1];
-
-        const dHead =
-            ((ctx.heading - ctx.displayHeading + 540) % 360) - 180;
-
-        ctx.display[0] += dLat * 0.24;
-
-        ctx.display[1] += dLng * 0.24;
-
-        ctx.displayHeading =
-            (ctx.displayHeading + dHead * 0.18 + 360) % 360;
-
-        if (ctx.marker) {
-
-            ctx.marker.setLatLng(ctx.display);
-
-            if (ctx.arrow) {
-
-                ctx.arrow.style.transform =
-                    `rotate(${ctx.displayHeading}deg)`;
-
-            }
-
-        }
-
-        // Map panning is limited to five times per second.
-
-        const now = performance.now();
-
-        if (
-            ctx.follow &&
-            now - ctx.lastPan >= 200
-        ) {
-
-            ctx.lastPan = now;
-
-            ctx.map.panTo(ctx.display, {
-                animate: false
-            });
-
-        }
-
+        ctx.map.easeTo({
+            center:[ctx.display[1],ctx.display[0]],
+            bearing:ctx.displayHeading,
+            pitch:48,
+            duration:100,
+            essential:true
+        });
     }
-
-    requestAnimationFrame(animateMarker);
-
 }
 
-requestAnimationFrame(animateMarker);
+function animationLoop(now){
+    const ctx=currentPage==="tracking"
+        ?trackCtx
+        :currentPage==="detail"
+            ?detailCtx
+            :null;
 
+    if(ctx) updateCamera(ctx,now);
 
-// ==========================================
-// 8. DIRECTION CALCULATIONS
-// ==========================================
-
-function bearingBetween(a, b) {
-
-    const rad = v => v * Math.PI / 180;
-
-    const lat1 = rad(a[0]);
-
-    const lat2 = rad(b[0]);
-
-    const dl = rad(b[1] - a[1]);
-
-    const y = Math.sin(dl) * Math.cos(lat2);
-
-    const x =
-        Math.cos(lat1) * Math.sin(lat2) -
-        Math.sin(lat1) * Math.cos(lat2) * Math.cos(dl);
-
-    return (
-        Math.atan2(y, x) * 180 / Math.PI + 360
-    ) % 360;
-
+    requestAnimationFrame(animationLoop);
 }
 
-
-function directionName(deg) {
-
-    return [
-        "North",
-        "North-East",
-        "East",
-        "South-East",
-        "South",
-        "South-West",
-        "West",
-        "North-West"
-    ][Math.round(deg / 45) % 8];
-
-}
+requestAnimationFrame(animationLoop);
 
 
-function getDirection(position, coords) {
+// ==================================================
+// 9. GPS DIRECTION
+// ==================================================
 
-    const heading = position.coords.heading;
+function getDirection(position,coords){
+    const heading=position.coords.heading;
+    const speed=position.coords.speed;
 
-    const speed = position.coords.speed;
-
-    if (
-        heading !== null &&
-        heading !== undefined &&
+    if(
+        heading!==null &&
+        heading!==undefined &&
         Number.isFinite(heading) &&
-        speed !== null &&
-        speed > 0.6
-    ) {
-
-        lastHeading = heading;
-
-        previousGPS = coords.slice();
-
+        speed!==null &&
+        speed>0.8
+    ){
+        lastHeading=heading;
+        previousGPS=coords.slice();
         return heading;
-
     }
 
-    if (!previousGPS) {
-
-        previousGPS = coords.slice();
-
-    } else {
-
-        const distance =
-            L.latLng(previousGPS).distanceTo(coords);
-
-        if (distance >= 4) {
-
-            lastHeading =
-                bearingBetween(previousGPS, coords);
-
-            previousGPS = coords.slice();
-
-        }
-
+    if(!previousGPS){
+        previousGPS=coords.slice();
+        return lastHeading??0;
     }
 
-    return lastHeading ?? 0;
+    const distance=distanceBetween(previousGPS,coords);
 
+    if(distance>=5){
+        lastHeading=bearingBetween(previousGPS,coords);
+        previousGPS=coords.slice();
+    }
+
+    return lastHeading??0;
 }
 
 
-// ==========================================
-// 9. GPS FILTERING
-// ==========================================
+// ==================================================
+// 10. GPS FILTER
+// ==================================================
 
-function smoothCoordinate(raw) {
-
-    if (!filteredPoint) {
-
-        filteredPoint = raw.slice();
-
-        return filteredPoint.slice();
-
+function smoothCoordinate(raw){
+    if(!filteredPoint){
+        filteredPoint=raw.slice();
+        return raw.slice();
     }
 
-    const old = L.latLng(filteredPoint);
+    const distance=distanceBetween(filteredPoint,raw);
 
-    const next = L.latLng(raw);
-
-    const distance = old.distanceTo(next);
-
-    // Large GPS jumps are handled without
-    // dragging the marker through the map.
-
-    if (distance > 100) {
-
-        filteredPoint = raw.slice();
-
+    // Ignore implausibly large GPS jumps.
+    if(distance>100){
         return filteredPoint.slice();
-
     }
 
     let alpha;
 
-    if (distance < 4) {
+    if(distance<4) alpha=0.25;
+    else if(distance<15) alpha=0.5;
+    else alpha=0.75;
 
-        alpha = 0.18;
-
-    } else if (distance < 15) {
-
-        alpha = 0.42;
-
-    } else {
-
-        alpha = 0.72;
-
-    }
-
-    filteredPoint = [
-
-        filteredPoint[0] +
-        (raw[0] - filteredPoint[0]) * alpha,
-
-        filteredPoint[1] +
-        (raw[1] - filteredPoint[1]) * alpha
-
+    filteredPoint=[
+        filteredPoint[0]+(raw[0]-filteredPoint[0])*alpha,
+        filteredPoint[1]+(raw[1]-filteredPoint[1])*alpha
     ];
 
     return filteredPoint.slice();
-
 }
 
 
-// ==========================================
-// 10. GPS WAKE LOCK
-// ==========================================
+// ==================================================
+// 11. WAKE LOCK
+// ==================================================
 
-async function requestWakeLock() {
-
-    try {
-
-        if (
+async function requestWakeLock(){
+    try{
+        if(
             "wakeLock" in navigator &&
             !wakeLock &&
-            document.visibilityState === "visible"
-        ) {
+            document.visibilityState==="visible"
+        ){
+            wakeLock=await navigator.wakeLock.request("screen");
 
-            wakeLock =
-                await navigator.wakeLock.request("screen");
-
-            wakeLock.addEventListener("release", () => {
-
-                wakeLock = null;
-
+            wakeLock.addEventListener("release",()=>{
+                wakeLock=null;
             });
-
         }
-
-    } catch (error) {
-
-        console.log("Wake lock unavailable.");
-
+    }catch(error){
+        console.log("Wake lock unavailable",error);
     }
-
 }
 
-
-document.addEventListener("visibilitychange", () => {
-
-    if (
-        document.visibilityState === "visible" &&
-        watchID !== null
-    ) {
-
+document.addEventListener("visibilitychange",()=>{
+    if(document.visibilityState==="visible" && watchID!==null){
         requestWakeLock();
-
     }
-
 });
 
 
-// ==========================================
-// 11. GPS WATCHER
-// ==========================================
+// ==================================================
+// 12. GPS WATCHER
+// ==================================================
 
-function startWatch() {
+function startWatch(){
+    if(watchID!==null) return;
 
-    if (watchID !== null) return;
-
-    if (!navigator.geolocation) {
-
+    if(!navigator.geolocation){
         alert("GPS is not supported by this browser.");
-
         return;
+    }
 
+    if(!window.isSecureContext){
+        alert("GPS requires HTTPS. Open PathTrace using its GitHub Pages HTTPS address.");
+        return;
     }
 
     requestWakeLock();
 
-    watchID = navigator.geolocation.watchPosition(
-
+    watchID=navigator.geolocation.watchPosition(
         onFix,
-
         onGPSError,
-
         {
-            enableHighAccuracy: true,
-            maximumAge: 0,
-            timeout: 20000
+            enableHighAccuracy:true,
+            maximumAge:1000,
+            timeout:20000
         }
-
     );
-
 }
 
-
-function stopWatch() {
-
-    if (watchID !== null) {
-
+function stopWatch(){
+    if(watchID!==null){
         navigator.geolocation.clearWatch(watchID);
-
-        watchID = null;
-
+        watchID=null;
     }
 
-    if (wakeLock) {
-
-        wakeLock.release().catch(() => {});
-
-        wakeLock = null;
-
+    if(wakeLock){
+        wakeLock.release().catch(()=>{});
+        wakeLock=null;
     }
-
 }
 
+function onGPSError(error){
+    const ctx=currentPage==="tracking"?trackCtx:detailCtx;
 
-function onGPSError(error) {
-
-    const ctx = activeCtx();
-
-    if (error.code === 1) {
-
+    if(error.code===1){
         stopWatch();
-
-        if (ctx) {
-
-            toast(
-                ctx,
-                "Location permission denied. Allow location access in browser settings.",
-                5000
-            );
-
-        }
-
-    } else if (ctx) {
-
-        toast(
-            ctx,
-            "GPS signal unavailable. Move to an open area.",
-            3500
-        );
-
+        toast(ctx,"Location permission denied. Allow location access.",5000);
+    }else if(error.code===2){
+        toast(ctx,"GPS position unavailable. Move to an open area.",4000);
+    }else{
+        toast(ctx,"GPS timeout. Waiting for another location update.",4000);
     }
-
 }
 
 
-// ==========================================
-// 12. LOCATE BUTTONS
-// ==========================================
+// ==================================================
+// 13. LOCATE AND FIT
+// ==================================================
 
-function locateMe(ctx) {
-
-    if (!lastFix) {
-
-        toast(ctx, "Waiting for GPS signal...");
-
+function locateMe(ctx){
+    if(!lastFix){
+        toast(ctx,"Waiting for GPS signal...");
         startWatch();
-
         return;
-
     }
 
-    setFollow(ctx, true);
+    setFollow(ctx,true);
 
-    ctx.target = lastFix.coords.slice();
+    ctx.target=lastFix.coords.slice();
+    ctx.display=lastFix.coords.slice();
+    ctx.heading=lastFix.heading??0;
 
-    ctx.display = lastFix.coords.slice();
+    updateMarker(ctx,ctx.display);
 
-    ensureMarker(ctx);
-
-    ctx.marker.setLatLng(ctx.display);
-
-    ctx.map.setView(
-        ctx.display,
-        Math.max(ctx.map.getZoom(), 17),
-        { animate: false }
-    );
-
-    ctx.lastPan = performance.now();
-
-}
-
-
-$("locateTrack").onclick = () => {
-
-    locateMe(trackCtx);
-
-};
-
-
-$("locateDetail").onclick = () => {
-
-    locateMe(detailCtx);
-
-};
-
-
-$("fitRoute").onclick = () => {
-
-    if (selectedRoute) {
-
-        setFollow(detailCtx, false);
-
-        fitSavedRoute();
-
-    }
-
-};
-
-
-function fitSavedRoute() {
-
-    if (
-        detailOriginalLine &&
-        detailOriginalLine.getBounds().isValid()
-    ) {
-
-        detailMap.fitBounds(
-            detailOriginalLine.getBounds(),
-            {
-                padding: [30, 30],
-                animate: false
-            }
-        );
-
-    }
-
-}
-
-
-// ==========================================
-// 13. PAGE NAVIGATION
-// ==========================================
-
-const pages = {
-
-    dashboard: $("dashboardPage"),
-
-    tracking: $("trackingPage"),
-
-    detail: $("detailPage")
-
-};
-
-
-function showPage(name) {
-
-    currentPage = name;
-
-    Object.values(pages).forEach(page => {
-
-        page.classList.remove("active");
-
+    ctx.map.jumpTo({
+        center:[ctx.display[1],ctx.display[0]],
+        zoom:17,
+        bearing:ctx.heading,
+        pitch:48
     });
 
+    ctx.lastPan=performance.now();
+}
+
+$("locateTrack").onclick=()=>locateMe(trackCtx);
+$("locateDetail").onclick=()=>locateMe(detailCtx);
+
+function fitSavedRoute(){
+    if(!selectedRoute || !selectedRoute.coordinates.length) return;
+
+    const bounds=new maplibregl.LngLatBounds();
+
+    selectedRoute.coordinates.forEach(p=>{
+        bounds.extend([p[1],p[0]]);
+    });
+
+    detailMap.fitBounds(bounds,{
+        padding:55,
+        maxZoom:17,
+        duration:500
+    });
+}
+
+$("fitRoute").onclick=()=>{
+    setFollow(detailCtx,false);
+    fitSavedRoute();
+};
+
+
+// ==================================================
+// 14. PAGE NAVIGATION
+// ==================================================
+
+const pages={
+    dashboard:$("dashboardPage"),
+    tracking:$("trackingPage"),
+    detail:$("detailPage")
+};
+
+function activeNav(button){
+    $("dashboardNav").classList.remove("active");
+    $("trackingNav").classList.remove("active");
+    button.classList.add("active");
+}
+
+function showPage(name){
+    currentPage=name;
+
+    Object.values(pages).forEach(p=>p.classList.remove("active"));
     pages[name].classList.add("active");
 
-    setTimeout(() => {
+    setTimeout(()=>{
+        if(name==="tracking"){
+            map.resize();
 
-        if (name === "tracking") {
-
-            map.invalidateSize();
-
-            if (lastFix && trackCtx.follow) {
-
+            if(lastFix && trackCtx.follow){
                 locateMe(trackCtx);
-
             }
-
         }
 
-        if (name === "detail") {
-
-            detailMap.invalidateSize();
-
+        if(name==="detail"){
+            detailMap.resize();
         }
+    },150);
 
-    }, 100);
-
-    if (
-        name === "dashboard" &&
-        !recording &&
-        !isRetracing
-    ) {
-
+    // Do not run GPS unnecessarily on the dashboard.
+    if(name==="dashboard" && !recording && !isRetracing){
         stopWatch();
-
-    } else {
-
+    }else{
         startWatch();
-
     }
-
 }
 
+function stopRetracing(){
+    isRetracing=false;
 
-function activeNav(button) {
+    $("progressPanel").style.display="none";
+    $("retraceBtn").disabled=false;
 
-    $("dashboardNav").classList.remove("active");
+    lastRetracePosition=null;
 
-    $("trackingNav").classList.remove("active");
-
-    button.classList.add("active");
-
+    if(!recording && currentPage==="dashboard"){
+        stopWatch();
+    }
 }
 
-
-function stopRetracing() {
-
-    isRetracing = false;
-
-    $("progressPanel").style.display = "none";
-
-    $("retraceBtn").disabled = false;
-
-    $("progressText").textContent = "Retracing stopped.";
-
-    lastRetracePosition = null;
-
-    lastRetraceUpdate = 0;
-
-}
-
-
-$("dashboardNav").onclick = function() {
-
-    if (recording) {
-
-        toast(trackCtx, "Stop tracking before leaving.");
-
+$("dashboardNav").onclick=function(){
+    if(recording){
+        toast(trackCtx,"Stop tracking before leaving.");
         return;
-
     }
 
     stopRetracing();
-
     showPage("dashboard");
-
     activeNav(this);
-
     loadRoutes();
-
 };
 
-
-$("trackingNav").onclick = function() {
-
-    if (isRetracing) {
-
-        toast(detailCtx, "Stop retracing before starting tracking.");
-
+$("trackingNav").onclick=function(){
+    if(isRetracing){
+        toast(detailCtx,"Stop retracing before starting tracking.");
         return;
-
     }
 
     showPage("tracking");
-
     activeNav(this);
-
 };
 
-
-$("newTrackingBtn").onclick = () => {
-
-    $("trackingNav").click();
-
-};
+$("newTrackingBtn").onclick=()=>$("trackingNav").click();
 
 
-// ==========================================
-// 14. DASHBOARD AND SAVED ROUTES
-// ==========================================
+// ==================================================
+// 15. DASHBOARD AND SAVED ROUTES
+// ==================================================
 
-function loadRoutes() {
+function loadRoutes(){
+    if(!db) return;
 
-    if (!db) return;
+    const request=db.transaction("routes","readonly")
+        .objectStore("routes")
+        .getAll();
 
-    const request = db.transaction(
-        "routes",
-        "readonly"
-    ).objectStore("routes").getAll();
-
-    request.onsuccess = () => {
-
-        const routes = request.result;
-
-        const list = $("routeList");
+    request.onsuccess=()=>{
+        const routes=request.result;
+        const list=$("routeList");
 
         list.replaceChildren();
 
-        $("routeCount").textContent =
-            routes.length + " saved routes";
+        $("routeCount").textContent=routes.length+" saved routes";
 
-        if (!routes.length) {
-
-            const empty = document.createElement("div");
-
-            empty.className = "empty";
-
-            empty.textContent = "No saved routes yet.";
-
+        if(!routes.length){
+            const empty=document.createElement("div");
+            empty.className="empty";
+            empty.textContent="No saved routes yet.";
             list.appendChild(empty);
-
             return;
-
         }
 
-        routes.sort((a, b) => b.id - a.id)
-            .forEach(route => {
+        routes.sort((a,b)=>b.id-a.id).forEach(route=>{
+            const card=document.createElement("div");
+            const title=document.createElement("h3");
+            const pts=document.createElement("p");
+            const date=document.createElement("p");
+            const btn=document.createElement("button");
 
-                const card = document.createElement("div");
+            card.className="route-card";
 
-                const title = document.createElement("h3");
+            title.textContent=route.name;
+            pts.textContent=(route.coordinates?.length||0)+" GPS points";
 
-                const pts = document.createElement("p");
+            date.textContent=new Date(route.createdAt).toLocaleString();
 
-                const date = document.createElement("p");
+            btn.className="primary";
+            btn.textContent="Open Route";
+            btn.onclick=()=>openRoute(route.id);
 
-                const btn = document.createElement("button");
-
-                card.className = "route-card";
-
-                title.textContent = route.name;
-
-                pts.textContent =
-                    route.coordinates.length + " GPS points";
-
-                date.textContent =
-                    new Date(route.createdAt).toLocaleString();
-
-                btn.className = "primary";
-
-                btn.textContent = "Open Route";
-
-                btn.onclick = () => openRoute(route.id);
-
-                card.append(title, pts, date, btn);
-
-                list.appendChild(card);
-
-            });
-
+            card.append(title,pts,date,btn);
+            list.appendChild(card);
+        });
     };
-
 }
 
 
-// ==========================================
-// 15. GPS UPDATE
-// ==========================================
+// ==================================================
+// 16. GPS UPDATE
+// ==================================================
 
-function onFix(position) {
-
-    const raw = [
+function onFix(position){
+    const raw=[
         position.coords.latitude,
         position.coords.longitude
     ];
 
-    const accuracy = position.coords.accuracy;
+    const accuracy=position.coords.accuracy;
 
-    if (
+    if(
         !Number.isFinite(raw[0]) ||
         !Number.isFinite(raw[1]) ||
         !Number.isFinite(accuracy)
     ) return;
 
-    const heading = getDirection(position, raw);
+    const heading=getDirection(position,raw);
 
-    lastFix = {
-        coords: raw.slice(),
-        acc: accuracy,
-        timestamp: position.timestamp
+    lastFix={
+        coords:raw.slice(),
+        acc:accuracy,
+        heading,
+        timestamp:position.timestamp
     };
 
+    // Update both map contexts.
+    [trackCtx,detailCtx].forEach(ctx=>{
+        ctx.target=raw.slice();
 
-    // Update the location marker targets.
+        if(!ctx.centered && ctx.follow){
+            ctx.centered=true;
+            ctx.display=raw.slice();
 
-    [trackCtx, detailCtx].forEach(ctx => {
-
-        ctx.target = raw.slice();
-
-        if (!ctx.centered && ctx.follow) {
-
-            ctx.centered = true;
-
-            ctx.display = raw.slice();
-
-            ctx.map.setView(
-                raw,
-                ctx === detailCtx ? 18 : 17,
-                { animate: false }
-            );
-
+            if(mapReady[ctx.name]){
+                ctx.map.jumpTo({
+                    center:[raw[1],raw[0]],
+                    zoom:17,
+                    bearing:heading,
+                    pitch:48
+                });
+            }
         }
 
-        if (!isRetracing || ctx !== detailCtx) {
-
-            ctx.heading = heading;
-
+        if(!(isRetracing && ctx===detailCtx)){
+            ctx.heading=heading;
         }
-
     });
 
 
-    // ======================================
+    // ------------------------------------------
     // NORMAL TRACKING
-    // ======================================
+    // ------------------------------------------
 
-    if (recording) {
+    if(recording){
+        if(accuracy<=40){
+            const point=smoothCoordinate(raw);
 
-        if (accuracy <= 50) {
+            const last=routeCoordinates[routeCoordinates.length-1];
 
-            const point = smoothCoordinate(raw);
+            const distance=last?distanceBetween(last,point):Infinity;
+            const elapsed=Date.now()-lastRecordedAt;
 
-            const last =
-                routeCoordinates[routeCoordinates.length - 1];
-
-            const distance = last
-                ? L.latLng(last).distanceTo(point)
-                : Infinity;
-
-            const elapsed =
-                Date.now() - lastRecordedAt;
-
-            // Save points only when there is real movement.
-            // Periodic samples prevent large gaps.
-
-            if (
+            if(
                 !last ||
-                distance >= 2.5 ||
-                (elapsed >= 4000 && distance >= 0.9)
-            ) {
-
+                distance>=3 ||
+                (elapsed>=5000 && distance>=1.5)
+            ){
                 routeCoordinates.push(point);
+                lastRecordedAt=Date.now();
 
-                lastRecordedAt = Date.now();
-
-                if (!trackingOutline) {
-
-                    trackingOutline = L.polyline(
-                        routeCoordinates,
-                        {
-                            color: "#ffffff",
-                            weight: 9,
-                            opacity: 0.95,
-                            lineCap: "round",
-                            lineJoin: "round"
-                        }
-                    ).addTo(map);
-
-                    trackingLine = L.polyline(
-                        routeCoordinates,
-                        {
-                            color: "#075be8",
-                            weight: 5,
-                            opacity: 1,
-                            lineCap: "round",
-                            lineJoin: "round"
-                        }
-                    ).addTo(map);
-
-                } else {
-
-                    trackingOutline.addLatLng(point);
-
-                    trackingLine.addLatLng(point);
-
+                if(mapReady.track){
+                    setLine(map,"tracking-outline",routeCoordinates);
+                    setLine(map,"tracking-route",routeCoordinates);
                 }
 
-                $("pointCount").textContent =
-                    routeCoordinates.length;
-
+                $("pointCount").textContent=routeCoordinates.length;
             }
 
-            $("trackingStatus").textContent =
-                routeCoordinates.length < 2
-                    ? "GPS found — start moving"
-                    : "Recording route";
-
-        } else {
-
-            $("trackingStatus").textContent =
-                "Weak GPS (" +
-                Math.round(accuracy) +
-                " m accuracy) — waiting";
-
+            $("trackingStatus").textContent=
+                routeCoordinates.length<2
+                    ?"GPS found — start moving"
+                    :"Recording route";
+        }else{
+            $("trackingStatus").textContent=
+                "Weak GPS ("+Math.round(accuracy)+" m) — waiting";
         }
-
     }
 
 
-    // ======================================
+    // ------------------------------------------
     // GPS INFORMATION
-    // ======================================
+    // ------------------------------------------
 
-    if (currentPage === "tracking") {
-
-        $("accuracy").textContent =
-            Math.round(accuracy) + " m";
-
-        $("directionText").textContent =
-            directionName(heading);
-
+    if(currentPage==="tracking"){
+        $("accuracy").textContent=Math.round(accuracy)+" m";
+        $("directionText").textContent=directionName(heading);
     }
 
 
-    // ======================================
+    // ------------------------------------------
     // RETRACING
-    // ======================================
+    // ------------------------------------------
 
-    if (isRetracing) {
-
-        $("retraceDirection").textContent =
-            directionName(heading) +
-            " | " +
-            Math.round(heading) +
-            "°";
-
-        updateProgress(raw, accuracy);
-
+    if(isRetracing){
+        updateProgress(raw,accuracy);
     }
-
 }
 
 
-// ==========================================
-// 16. START NORMAL TRACKING
-// ==========================================
+// ==================================================
+// 17. START TRACKING
+// ==================================================
 
-$("startBtn").onclick = function() {
-
-    if (!navigator.geolocation) {
-
+$("startBtn").onclick=function(){
+    if(!navigator.geolocation){
         alert("GPS is not supported.");
-
         return;
-
     }
 
-    if (!db) {
-
-        alert("Database is loading.");
-
+    if(!databaseReady){
+        alert("Database is still loading.");
         return;
-
     }
 
-    if (recording) return;
+    if(recording) return;
 
-    if (isRetracing) {
+    if(isRetracing) stopRetracing();
 
-        stopRetracing();
+    routeCoordinates=[];
+    filteredPoint=null;
+    lastRecordedAt=0;
+    previousGPS=null;
+    lastHeading=null;
 
+    if(mapReady.track){
+        setLine(map,"tracking-outline",[]);
+        setLine(map,"tracking-route",[]);
     }
 
-    routeCoordinates = [];
+    $("pointCount").textContent="0";
+    $("trackingStatus").textContent="Waiting for GPS";
+    $("accuracy").textContent="--";
+    $("directionText").textContent="Waiting for GPS";
 
-    filteredPoint = null;
+    recording=true;
 
-    lastRecordedAt = 0;
+    $("startBtn").disabled=true;
+    $("stopBtn").disabled=false;
 
-    previousGPS = null;
-
-    lastHeading = null;
-
-    if (trackingLine) {
-
-        map.removeLayer(trackingLine);
-
-    }
-
-    if (trackingOutline) {
-
-        map.removeLayer(trackingOutline);
-
-    }
-
-    trackingLine = null;
-
-    trackingOutline = null;
-
-    trackingOutline = L.polyline([], {
-
-        color: "#ffffff",
-        weight: 9,
-        opacity: 0.95,
-        lineCap: "round",
-        lineJoin: "round"
-
-    }).addTo(map);
-
-    trackingLine = L.polyline([], {
-
-        color: "#075be8",
-        weight: 5,
-        opacity: 1,
-        lineCap: "round",
-        lineJoin: "round"
-
-    }).addTo(map);
-
-    $("pointCount").textContent = "0";
-
-    $("trackingStatus").textContent = "Waiting for GPS";
-
-    $("accuracy").textContent = "--";
-
-    $("directionText").textContent = "Waiting for GPS";
-
-    recording = true;
-
-    this.disabled = true;
-
-    $("stopBtn").disabled = false;
-
-    setFollow(trackCtx, true);
-
-    trackCtx.centered = false;
+    setFollow(trackCtx,true);
+    trackCtx.centered=false;
 
     showPage("tracking");
-
     startWatch();
 
-    if (lastFix) {
-
+    if(lastFix){
         locateMe(trackCtx);
-
     }
-
 };
 
 
-// ==========================================
-// 17. STOP NORMAL TRACKING
-// ==========================================
+// ==================================================
+// 18. STOP TRACKING
+// ==================================================
 
-function stopTracking() {
+function stopTracking(){
+    if(!recording) return;
 
-    if (!recording) return;
+    recording=false;
 
-    recording = false;
+    $("startBtn").disabled=false;
+    $("stopBtn").disabled=true;
+    $("trackingStatus").textContent="Stopped";
 
-    $("startBtn").disabled = false;
-
-    $("stopBtn").disabled = true;
-
-    $("trackingStatus").textContent = "Stopped";
-
-    if (routeCoordinates.length >= 2) {
-
-        pendingSave = true;
-
-        $("routeName").value = "";
-
-        $("saveModal").style.display = "flex";
-
-    } else {
-
-        alert(
-            "Not enough GPS movement was recorded. Check your location permission and GPS signal, then record a longer journey."
-        );
-
+    if(routeCoordinates.length>=2){
+        pendingSave=true;
+        $("routeName").value="";
+        $("saveModal").style.display="flex";
+    }else{
+        alert("Not enough GPS movement was recorded. Check your GPS signal and record a longer journey.");
     }
 
+    if(!isRetracing){
+        stopWatch();
+    }
 }
 
+$("stopBtn").onclick=stopTracking;
 
-$("stopBtn").onclick = stopTracking;
 
+// ==================================================
+// 19. SAVE ROUTE
+// ==================================================
 
-// ==========================================
-// 18. SAVE ROUTE
-// ==========================================
+$("saveBtn").onclick=()=>{
+    const name=$("routeName").value.trim();
 
-$("saveBtn").onclick = () => {
-
-    const name = $("routeName").value.trim();
-
-    if (!pendingSave || !name || !db) {
-
+    if(!pendingSave || !name || !db){
         alert("Enter a route name.");
-
         return;
-
     }
 
-    const route = {
-
+    const route={
         name,
-
-        coordinates: [...routeCoordinates],
-
-        totalPoints: routeCoordinates.length,
-
-        createdAt: new Date().toISOString()
-
+        coordinates:[...routeCoordinates],
+        totalPoints:routeCoordinates.length,
+        createdAt:new Date().toISOString()
     };
 
-    const transaction = db.transaction(
-        "routes",
-        "readwrite"
-    );
-
+    const transaction=db.transaction("routes","readwrite");
     transaction.objectStore("routes").add(route);
 
-    transaction.oncomplete = () => {
-
-        pendingSave = false;
-
-        $("saveModal").style.display = "none";
-
+    transaction.oncomplete=()=>{
+        pendingSave=false;
+        $("saveModal").style.display="none";
         loadRoutes();
-
         alert("Route saved successfully.");
-
     };
 
-    transaction.onerror = () => {
-
+    transaction.onerror=()=>{
         alert("Could not save route.");
-
     };
+};
 
+$("cancelBtn").onclick=()=>{
+    pendingSave=false;
+    $("saveModal").style.display="none";
 };
 
 
-$("cancelBtn").onclick = () => {
+// ==================================================
+// 20. OPEN SAVED ROUTE
+// ==================================================
 
-    pendingSave = false;
-
-    $("saveModal").style.display = "none";
-
-};
-
-
-// ==========================================
-// 19. OPEN SAVED ROUTE
-// ==========================================
-
-function openRoute(id) {
-
-    if (!db) return;
+function openRoute(id){
+    if(!db) return;
 
     stopRetracing();
 
-    const request = db.transaction(
-        "routes",
-        "readonly"
-    ).objectStore("routes").get(id);
+    const request=db.transaction("routes","readonly")
+        .objectStore("routes")
+        .get(id);
 
-    request.onsuccess = () => {
+    request.onsuccess=()=>{
+        selectedRoute=request.result;
 
-        selectedRoute = request.result;
+        if(!selectedRoute) return;
 
-        if (!selectedRoute) return;
+        $("detailName").textContent=selectedRoute.name;
+        $("detailDate").textContent=new Date(selectedRoute.createdAt).toLocaleString();
+        $("detailPoints").textContent=selectedRoute.coordinates.length+" GPS points";
 
-        $("detailName").textContent =
-            selectedRoute.name;
+        $("retraceDirection").textContent="Waiting for GPS";
+        $("distanceFromRoute").textContent="--";
+        $("progressText").textContent="Ready to retrace.";
+        $("retraceBtn").disabled=false;
 
-        $("detailDate").textContent =
-            new Date(selectedRoute.createdAt).toLocaleString();
+        setFollow(detailCtx,false);
 
-        $("detailPoints").textContent =
-            selectedRoute.coordinates.length + " GPS points";
-
-        $("retraceDirection").textContent = "Waiting for GPS";
-
-        $("distanceFromRoute").textContent = "--";
-
-        $("progressText").textContent = "Ready to retrace.";
-
-        $("retraceBtn").disabled = false;
-
-        setFollow(detailCtx, false);
-
-        resetMarker(detailCtx);
+        detailCtx.centered=false;
 
         showPage("detail");
-
         activeNav($("dashboardNav"));
 
         drawOriginalRoute();
 
-        setTimeout(() => {
-
-            detailMap.invalidateSize();
-
+        setTimeout(()=>{
+            detailMap.resize();
             fitSavedRoute();
-
-        }, 150);
-
+        },200);
     };
-
 }
 
 
-// ==========================================
-// 20. DRAW SAVED ROUTE
-// ==========================================
+// ==================================================
+// 21. DRAW SAVED ROUTE
+// ==================================================
 
-function drawOriginalRoute() {
+function drawOriginalRoute(){
+    if(!selectedRoute || !mapReady.detail) return;
 
-    [
-        detailOriginalLine,
-        remainingLine,
-        completedLine
-
-    ].forEach(line => {
-
-        if (line && detailMap.hasLayer(line)) {
-
-            detailMap.removeLayer(line);
-
-        }
-
-    });
-
-    detailOriginalLine = null;
-
-    remainingLine = null;
-
-    completedLine = null;
-
-    detailOriginalLine = L.polyline(
-        selectedRoute.coordinates,
-        {
-            color: "#2563eb",
-            weight: 5,
-            opacity: 0.85,
-            lineCap: "round",
-            lineJoin: "round"
-        }
-    ).addTo(detailMap);
-
+    setLine(detailMap,"saved-route",selectedRoute.coordinates);
+    setLine(detailMap,"remaining-route",[]);
+    setLine(detailMap,"completed-route",[]);
 }
 
 
-// ==========================================
-// 21. ROUTE GEOMETRY
-// ==========================================
+// ==================================================
+// 22. CLOSEST POINT ON ROUTE SEGMENT
+// ==================================================
 
-// Find the closest position on a line segment,
-// not just the closest saved GPS coordinate.
+function closestPointOnSegment(current,start,end){
+    const lat0=rad(current[0]);
 
-function closestPointOnSegment(
-    current,
-    start,
-    end
-) {
+    const scaleX=111320*Math.cos(lat0);
+    const scaleY=111320;
 
-    const lat0 = current[0] * Math.PI / 180;
+    const bx=(end[1]-start[1])*scaleX;
+    const by=(end[0]-start[0])*scaleY;
 
-    const scaleX =
-        111320 * Math.cos(lat0);
+    const px=(current[1]-start[1])*scaleX;
+    const py=(current[0]-start[0])*scaleY;
 
-    const scaleY = 111320;
+    const len=bx*bx+by*by;
 
-    const bx =
-        (end[1] - start[1]) * scaleX;
+    let t=0;
 
-    const by =
-        (end[0] - start[0]) * scaleY;
-
-    const px =
-        (current[1] - start[1]) * scaleX;
-
-    const py =
-        (current[0] - start[0]) * scaleY;
-
-    const lengthSquared = bx * bx + by * by;
-
-    let t = 0;
-
-    if (lengthSquared > 0) {
-
-        t = clamp(
-            (px * bx + py * by) / lengthSquared,
-            0,
-            1
-        );
-
+    if(len>0){
+        t=clamp((px*bx+py*by)/len,0,1);
     }
 
-    const closest = [
-
-        start[0] + (end[0] - start[0]) * t,
-
-        start[1] + (end[1] - start[1]) * t
-
+    const point=[
+        start[0]+(end[0]-start[0])*t,
+        start[1]+(end[1]-start[1])*t
     ];
 
-    const distance = Math.hypot(
-        px - bx * t,
-        py - by * t
-    );
+    const distance=Math.hypot(px-bx*t,py-by*t);
 
-    return {
-        point: closest,
-        distance,
-        fraction: t
-    };
-
+    return {point,distance,fraction:t};
 }
 
 
-// ==========================================
-// 22. FIND NEAREST ROUTE SEGMENT
-// ==========================================
+// ==================================================
+// 23. FIND NEAREST ROUTE SEGMENT
+// ==================================================
 
-function findNearestRouteSegment(current) {
+function findNearestRouteSegment(current){
+    if(reverseCoordinates.length<2) return null;
 
-    if (reverseCoordinates.length < 2) {
+    const total=reverseCoordinates.length-1;
 
-        return null;
+    const start=Math.max(0,Math.floor(progressIndex)-2);
+    const end=Math.min(total-1,Math.floor(progressIndex)+100);
 
-    }
+    let best=null;
 
-    const total = reverseCoordinates.length - 1;
-
-    // Search primarily near the current progress.
-    // This prevents GPS jumps from skipping large
-    // portions of the route.
-
-    const searchStart = Math.max(
-        0,
-        progressIndex - 2
-    );
-
-    const searchEnd = Math.min(
-        total - 1,
-        progressIndex + 100
-    );
-
-    let best = null;
-
-    for (
-        let i = searchStart;
-        i <= searchEnd;
-        i++
-    ) {
-
-        const result = closestPointOnSegment(
+    for(let i=start;i<=end;i++){
+        const result=closestPointOnSegment(
             current,
             reverseCoordinates[i],
-            reverseCoordinates[i + 1]
+            reverseCoordinates[i+1]
         );
 
-        if (!best || result.distance < best.distance) {
-
-            best = {
-
-                index: i,
-
-                distance: result.distance,
-
-                point: result.point,
-
-                fraction: result.fraction
-
+        if(!best || result.distance<best.distance){
+            best={
+                index:i,
+                distance:result.distance,
+                point:result.point,
+                fraction:result.fraction
             };
-
         }
-
     }
 
     return best;
-
 }
 
 
-// ==========================================
-// 23. START RETRACING
-// ==========================================
+// ==================================================
+// 24. START RETRACING
+// ==================================================
 
-$("retraceBtn").onclick = function() {
-
-    if (
+$("retraceBtn").onclick=function(){
+    if(
         !selectedRoute ||
         !selectedRoute.coordinates ||
-        selectedRoute.coordinates.length < 2
-    ) {
-
+        selectedRoute.coordinates.length<2
+    ){
         alert("This route does not have enough GPS points.");
-
         return;
-
     }
 
-    if (!navigator.geolocation) {
-
+    if(!navigator.geolocation){
         alert("GPS is not supported.");
-
         return;
-
     }
 
-    // Reverse the saved journey.
+    reverseCoordinates=[...selectedRoute.coordinates].reverse();
 
-    reverseCoordinates =
-        [...selectedRoute.coordinates].reverse();
+    progressIndex=0;
+    lastRetracePosition=null;
 
-    progressIndex = 0;
-
-    lastRetracePosition = null;
-
-    lastRetraceUpdate = 0;
-
-    isRetracing = true;
+    isRetracing=true;
 
     drawOriginalRoute();
 
-    // Green line = remaining route.
+    $("progressPanel").style.display="flex";
+    $("progressText").textContent="Waiting for GPS location...";
+    $("retraceDirection").textContent="Waiting for GPS";
+    $("distanceFromRoute").textContent="--";
 
-    remainingLine = L.polyline(
-        reverseCoordinates,
-        {
-            color: "#16a34a",
-            weight: 6,
-            opacity: 0.95,
-            lineCap: "round",
-            lineJoin: "round"
-        }
-    ).addTo(detailMap);
+    this.disabled=true;
 
-    // Grey line = completed route.
-
-    completedLine = L.polyline(
-        [],
-        {
-            color: "#94a3b8",
-            weight: 5,
-            opacity: 0.95,
-            lineCap: "round",
-            lineJoin: "round"
-        }
-    ).addTo(detailMap);
-
-    $("progressPanel").style.display = "flex";
-
-    $("progressText").textContent =
-        "Waiting for GPS location...";
-
-    $("retraceDirection").textContent =
-        "Waiting for GPS";
-
-    $("distanceFromRoute").textContent = "--";
-
-    this.disabled = true;
-
-    resetMarker(detailCtx);
-
-    detailCtx.centered = false;
-
-    setFollow(detailCtx, true);
+    detailCtx.centered=false;
+    setFollow(detailCtx,true);
 
     showPage("detail");
-
     startWatch();
 
-    if (lastFix && lastFix.acc <= 40) {
-
+    if(lastFix && lastFix.acc<=40){
         locateMe(detailCtx);
-
-        updateProgress(
-            lastFix.coords,
-            lastFix.acc
-        );
-
+        updateProgress(lastFix.coords,lastFix.acc);
     }
-
 };
 
 
-// ==========================================
-// 24. RETRACING PROGRESS
-// ==========================================
+// ==================================================
+// 25. UPDATE RETRACING PROGRESS
+// ==================================================
 
-function updateProgress(current, accuracy) {
-
-    if (
+function updateProgress(current,accuracy){
+    if(
         !isRetracing ||
-        !reverseCoordinates.length ||
-        !remainingLine ||
-        !completedLine
+        reverseCoordinates.length<2 ||
+        !mapReady.detail
     ) return;
 
-    // Reject inaccurate readings.
-
-    if (accuracy > 40) {
-
-        $("progressText").textContent =
-            "GPS accuracy is weak (" +
-            Math.round(accuracy) +
-            " m). Waiting for a better signal.";
-
+    if(accuracy>40){
+        $("progressText").textContent=
+            "GPS accuracy is weak ("+Math.round(accuracy)+" m). Waiting for a better signal.";
         return;
-
     }
 
-    const nearest =
-        findNearestRouteSegment(current);
+    const nearest=findNearestRouteSegment(current);
+    if(!nearest) return;
 
-    if (!nearest) return;
+    const distance=nearest.distance;
 
-    const distance = nearest.distance;
+    $("distanceFromRoute").textContent=Math.round(distance)+" m";
 
-    $("distanceFromRoute").textContent =
-        Math.round(distance) + " m";
-
-
-    // Off-route detection.
-    // Do not advance progress when GPS is far away.
-
-    if (distance > 40) {
-
-        $("progressText").textContent =
-            "You are off the recorded route. " +
-            "Move closer to the green line.";
-
-        $("retraceDirection").textContent =
-            "Off route";
-
+    if(distance>40){
+        $("progressText").textContent=
+            "You are off the recorded route. Move closer to the green line.";
+        $("retraceDirection").textContent="Off route";
         return;
-
     }
 
+    const calculated=nearest.index+nearest.fraction;
 
-    // Calculate fractional progress along a segment.
+    // Prevent progress from moving backwards.
+    // Limit large jumps caused by GPS drift.
+    const next=Math.min(calculated,progressIndex+8);
 
-    const calculatedProgress =
-        nearest.index + nearest.fraction;
+    progressIndex=Math.max(progressIndex,next);
 
+    const total=reverseCoordinates.length-1;
 
-    // Prevent backward movement and large forward jumps.
+    const index=Math.floor(progressIndex);
+    const fraction=progressIndex-index;
 
-    const maxAllowedJump = 8;
+    const completedCoordinates=reverseCoordinates.slice(0,index+1);
 
-    const nextProgress = Math.min(
-        calculatedProgress,
-        progressIndex + maxAllowedJump
-    );
+    if(index<total){
+        const a=reverseCoordinates[index];
+        const b=reverseCoordinates[index+1];
 
-    progressIndex = Math.max(
-        progressIndex,
-        nextProgress
-    );
+        completedCoordinates.push([
+            a[0]+(b[0]-a[0])*fraction,
+            a[1]+(b[1]-a[1])*fraction
+        ]);
+    }
 
+    const remainingCoordinates=[];
 
-    // Update completed and remaining route.
+    if(index<total){
+        const a=reverseCoordinates[index];
+        const b=reverseCoordinates[index+1];
 
-    const completedCoordinates = [
-        ...reverseCoordinates.slice(0, progressIndex + 1)
-    ];
-
-    if (
-        progressIndex < reverseCoordinates.length - 1
-    ) {
-
-        const currentSegmentIndex =
-            Math.floor(progressIndex);
-
-        const fraction =
-            progressIndex - currentSegmentIndex;
-
-        const start =
-            reverseCoordinates[currentSegmentIndex];
-
-        const end =
-            reverseCoordinates[currentSegmentIndex + 1];
-
-        const interpolated = [
-
-            start[0] +
-            (end[0] - start[0]) * fraction,
-
-            start[1] +
-            (end[1] - start[1]) * fraction
-
+        const currentOnRoute=[
+            a[0]+(b[0]-a[0])*fraction,
+            a[1]+(b[1]-a[1])*fraction
         ];
 
-        completedCoordinates.push(interpolated);
-
+        remainingCoordinates.push(currentOnRoute);
+        remainingCoordinates.push(...reverseCoordinates.slice(index+1));
     }
 
-    completedLine.setLatLngs(completedCoordinates);
+    setLine(detailMap,"completed-route",completedCoordinates);
+    setLine(detailMap,"remaining-route",remainingCoordinates);
 
-    const remainingIndex =
-        Math.floor(progressIndex);
+    const percentage=Math.round(progressIndex/total*100);
 
-    const remainingCoordinates = [
-
-        reverseCoordinates[remainingIndex],
-
-        ...reverseCoordinates.slice(remainingIndex + 1)
-
-    ];
-
-    remainingLine.setLatLngs(remainingCoordinates);
+    $("progressText").textContent=
+        percentage+"% completed | "+Math.round(distance)+" m from route";
 
 
-    // Calculate progress percentage.
+    // Direction towards the next point on the reversed route.
+    const nextIndex=Math.min(total,index+1);
+    const nextPoint=reverseCoordinates[nextIndex];
 
-    const total = reverseCoordinates.length - 1;
+    const routeBearing=bearingBetween(current,nextPoint);
 
-    const percentage = Math.round(
-        progressIndex / total * 100
-    );
+    detailCtx.heading=routeBearing;
 
-    $("progressText").textContent =
-        percentage + "% completed | " +
-        Math.round(distance) +
-        " m from route";
+    $("retraceDirection").textContent=
+        directionName(routeBearing)+" | "+Math.round(routeBearing)+"°";
 
 
-    // Calculate direction towards the next route point.
+    // Destination is the original starting point.
+    const destination=reverseCoordinates[total];
+    const destinationDistance=distanceBetween(current,destination);
 
-    const nextIndex = Math.min(
-        reverseCoordinates.length - 1,
-        Math.floor(progressIndex) + 1
-    );
+    if(
+        progressIndex>=total-0.5 &&
+        destinationDistance<=20
+    ){
+        progressIndex=total;
 
-    const nextPoint =
-        reverseCoordinates[nextIndex];
+        setLine(detailMap,"completed-route",reverseCoordinates);
+        setLine(detailMap,"remaining-route",[]);
 
-    const routeBearing =
-        bearingBetween(current, nextPoint);
-
-    detailCtx.heading = routeBearing;
-
-    $("retraceDirection").textContent =
-        directionName(routeBearing) +
-        " | " +
-        Math.round(routeBearing) +
-        "°";
-
-
-    // Check whether the original starting point
-    // has actually been reached.
-
-    const destination =
-        reverseCoordinates[reverseCoordinates.length - 1];
-
-    const destinationDistance =
-        L.latLng(current).distanceTo(destination);
-
-    if (
-        progressIndex >= total - 0.5 &&
-        destinationDistance <= 20
-    ) {
-
-        progressIndex = total;
-
-        completedLine.setLatLngs(reverseCoordinates);
-
-        remainingLine.setLatLngs([]);
-
-        $("progressText").textContent =
+        $("progressText").textContent=
             "You have reached your original starting point.";
 
-        $("distanceFromRoute").textContent =
-            Math.round(destinationDistance) + " m";
+        $("distanceFromRoute").textContent=
+            Math.round(destinationDistance)+" m";
 
-        $("retraceDirection").textContent = "Arrived";
+        $("retraceDirection").textContent="Arrived";
 
         stopRetracing();
 
-        toast(
-            detailCtx,
-            "You have reached your destination!",
-            4000
-        );
-
+        toast(detailCtx,"You have reached your destination!",4000);
     }
-
 }
 
 
-// ==========================================
-// 25. STOP RETRACING
-// ==========================================
+// ==================================================
+// 26. STOP RETRACING
+// ==================================================
 
-$("stopRetraceBtn").onclick = () => {
-
+$("stopRetraceBtn").onclick=()=>{
     stopRetracing();
 
-    $("retraceDirection").textContent =
-        "Retracing stopped";
-
-    $("progressText").textContent =
-        "You can start retracing again.";
-
+    $("retraceDirection").textContent="Retracing stopped";
+    $("progressText").textContent="You can start retracing again.";
 };
 
 
-// ==========================================
-// 26. BACK BUTTON
-// ==========================================
+// ==================================================
+// 27. BACK BUTTON
+// ==================================================
 
-$("backBtn").onclick = () => {
-
-    if (isRetracing) {
-
-        stopRetracing();
-
-    }
+$("backBtn").onclick=()=>{
+    if(isRetracing) stopRetracing();
 
     $("dashboardNav").click();
-
 };
 
 
-// ==========================================
-// 27. INITIALISE
-// ==========================================
+// ==================================================
+// 28. CONNECTION STATUS
+// ==================================================
 
-window.addEventListener("online", () => {
-
-    const ctx = activeCtx();
-
-    if (ctx) {
-
-        toast(ctx, "Internet connection restored.");
-
-    }
-
+window.addEventListener("online",()=>{
+    const ctx=currentPage==="tracking"?trackCtx:detailCtx;
+    toast(ctx,"Internet connection restored.");
 });
 
-window.addEventListener("offline", () => {
+window.addEventListener("offline",()=>{
+    const ctx=currentPage==="tracking"?trackCtx:detailCtx;
+    toast(ctx,"Internet disconnected. Map tiles may not load.",3500);
+});
 
-    const ctx = activeCtx();
 
-    if (ctx) {
+// ==================================================
+// 29. CLEANUP
+// ==================================================
 
-        toast(
-            ctx,
-            "Internet disconnected. Map tiles may not load.",
-            3500
-        );
-
-    }
-
+window.addEventListener("beforeunload",()=>{
+    stopWatch();
 });
 
 </script>
