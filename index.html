@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -318,7 +319,6 @@ main {
 }
 
 @media(max-width:600px) {
-
     header {
         height: 58px;
         padding: 0 10px;
@@ -377,8 +377,6 @@ main {
 
 <main>
 
-<!-- DASHBOARD -->
-
 <section id="dashboardPage" class="page active">
 
     <div class="heading">
@@ -387,7 +385,6 @@ main {
     </div>
 
     <div class="panel toolbar">
-
         <div>
             <h3>Saved Routes</h3>
             <p class="status" id="routeCount">Loading...</p>
@@ -396,15 +393,12 @@ main {
         <button class="primary" id="newTrackingBtn">
             + New Tracking
         </button>
-
     </div>
 
     <div class="route-list" id="routeList"></div>
 
 </section>
 
-
-<!-- TRACKING -->
 
 <section id="trackingPage" class="page">
 
@@ -433,7 +427,6 @@ main {
     </div>
 
     <div class="map-panel">
-
         <div id="map"></div>
 
         <div class="toast" id="toastTrack"></div>
@@ -441,7 +434,6 @@ main {
         <button class="map-btn locate on" id="locateTrack">
             ◎
         </button>
-
     </div>
 
     <div class="panel stats">
@@ -466,8 +458,6 @@ main {
 </section>
 
 
-<!-- ROUTE DETAILS -->
-
 <section id="detailPage" class="page">
 
     <div class="heading">
@@ -491,10 +481,12 @@ main {
 
     </div>
 
-    <div class="panel toolbar" id="progressPanel" style="display:none">
+    <div class="panel toolbar" id="progressPanel"
+         style="display:none">
 
         <div>
             <h3>Return Navigation</h3>
+
             <p class="status" id="progressText">
                 Waiting for GPS...
             </p>
@@ -514,7 +506,9 @@ main {
 
         <button class="map-btn fit" id="fitRoute">⤢</button>
 
-        <button class="map-btn locate" id="locateDetail">◎</button>
+        <button class="map-btn locate" id="locateDetail">
+            ◎
+        </button>
 
     </div>
 
@@ -536,8 +530,6 @@ main {
 
 </main>
 
-
-<!-- SAVE MODAL -->
 
 <div class="modal-overlay" id="saveModal">
 
@@ -574,28 +566,31 @@ main {
 
 <script>
 
-// ========================================
+// ==========================================
 // 1. HELPERS
-// ========================================
+// ==========================================
 
 const $ = id => document.getElementById(id);
 
+const clamp = (value, min, max) =>
+    Math.max(min, Math.min(max, value));
 
-// ========================================
+
+// ==========================================
 // 2. DATABASE
-// ========================================
+// ==========================================
 
 let db = null;
 
 const dbRequest = indexedDB.open("PathTraceDB", 1);
 
-dbRequest.onupgradeneeded = e => {
+dbRequest.onupgradeneeded = event => {
 
-    const d = e.target.result;
+    const database = event.target.result;
 
-    if (!d.objectStoreNames.contains("routes")) {
+    if (!database.objectStoreNames.contains("routes")) {
 
-        d.createObjectStore("routes", {
+        database.createObjectStore("routes", {
             keyPath: "id",
             autoIncrement: true
         });
@@ -604,9 +599,9 @@ dbRequest.onupgradeneeded = e => {
 
 };
 
-dbRequest.onsuccess = e => {
+dbRequest.onsuccess = event => {
 
-    db = e.target.result;
+    db = event.target.result;
 
     loadRoutes();
 
@@ -619,19 +614,17 @@ dbRequest.onerror = () => {
 };
 
 
-// ========================================
+// ==========================================
 // 3. MAPS
-// ========================================
+// ==========================================
 
 const initialCenter = [22.35, 88.43];
 
 const mapOpts = {
-
     zoomControl: true,
     preferCanvas: true,
     zoomAnimation: false,
     fadeAnimation: false
-
 };
 
 const map = L.map("map", mapOpts)
@@ -644,17 +637,11 @@ const tileUrl =
     "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
 
 const tileOpts = {
-
     attribution: "&copy; OpenStreetMap contributors",
-
     maxZoom: 19,
-
     keepBuffer: 3,
-
     updateWhenZooming: false,
-
     updateWhenIdle: true
-
 };
 
 L.tileLayer(tileUrl, tileOpts).addTo(map);
@@ -662,36 +649,26 @@ L.tileLayer(tileUrl, tileOpts).addTo(map);
 L.tileLayer(tileUrl, tileOpts).addTo(detailMap);
 
 
-// ========================================
+// ==========================================
 // 4. MAP CONTEXT
-// ========================================
+// ==========================================
 
-function makeCtx(m, btn, toastEl, follow) {
+function makeCtx(m, btn, toastEl) {
 
     return {
-
         map: m,
-
         marker: null,
-
         arrow: null,
-
-        follow,
-
+        follow: true,
         target: null,
-
         display: null,
-
         heading: 0,
-
         displayHeading: 0,
-
         locateBtn: btn,
-
         toastEl,
-
-        lastPan: 0
-
+        lastPan: 0,
+        centered: false,
+        toastTimer: null
     };
 
 }
@@ -699,15 +676,13 @@ function makeCtx(m, btn, toastEl, follow) {
 const trackCtx = makeCtx(
     map,
     $("locateTrack"),
-    $("toastTrack"),
-    true
+    $("toastTrack")
 );
 
 const detailCtx = makeCtx(
     detailMap,
     $("locateDetail"),
-    $("toastDetail"),
-    false
+    $("toastDetail")
 );
 
 
@@ -731,9 +706,9 @@ function setFollow(ctx, on) {
 }
 
 
-function toast(ctx, msg, ms = 2200) {
+function toast(ctx, message, duration = 2500) {
 
-    ctx.toastEl.textContent = msg;
+    ctx.toastEl.textContent = message;
 
     ctx.toastEl.style.display = "block";
 
@@ -743,14 +718,14 @@ function toast(ctx, msg, ms = 2200) {
 
         ctx.toastEl.style.display = "none";
 
-    }, ms);
+    }, duration);
 
 }
 
 
-// ========================================
-// 5. STATE
-// ========================================
+// ==========================================
+// 5. APPLICATION STATE
+// ==========================================
 
 let currentPage = "dashboard";
 
@@ -792,10 +767,14 @@ let lastRecordedAt = 0;
 
 let filteredPoint = null;
 
+let lastRetracePosition = null;
 
-// ========================================
-// 6. MARKER
-// ========================================
+let lastRetraceUpdate = 0;
+
+
+// ==========================================
+// 6. LOCATION MARKER
+// ==========================================
 
 function navIcon() {
 
@@ -837,6 +816,27 @@ function ensureMarker(ctx) {
 }
 
 
+function resetMarker(ctx) {
+
+    if (ctx.marker) {
+
+        ctx.map.removeLayer(ctx.marker);
+
+    }
+
+    ctx.marker = null;
+
+    ctx.arrow = null;
+
+    ctx.display = null;
+
+    ctx.target = null;
+
+    ctx.centered = false;
+
+}
+
+
 function activeCtx() {
 
     if (currentPage === "tracking") return trackCtx;
@@ -848,12 +848,9 @@ function activeCtx() {
 }
 
 
-// ========================================
-// 7. SMOOTH ANIMATION
-// ========================================
-
-// The marker is animated separately.
-// Map movement is NOT performed 60 times per second.
+// ==========================================
+// 7. SMOOTH MARKER ANIMATION
+// ==========================================
 
 function animateMarker() {
 
@@ -878,14 +875,12 @@ function animateMarker() {
         const dHead =
             ((ctx.heading - ctx.displayHeading + 540) % 360) - 180;
 
+        ctx.display[0] += dLat * 0.24;
 
-        ctx.display[0] += dLat * 0.22;
-
-        ctx.display[1] += dLng * 0.22;
+        ctx.display[1] += dLng * 0.24;
 
         ctx.displayHeading =
             (ctx.displayHeading + dHead * 0.18 + 360) % 360;
-
 
         if (ctx.marker) {
 
@@ -900,14 +895,13 @@ function animateMarker() {
 
         }
 
-
-        // Update map position only 5 times per second.
+        // Map panning is limited to five times per second.
 
         const now = performance.now();
 
         if (
             ctx.follow &&
-            now - ctx.lastPan > 200
+            now - ctx.lastPan >= 200
         ) {
 
             ctx.lastPan = now;
@@ -927,9 +921,9 @@ function animateMarker() {
 requestAnimationFrame(animateMarker);
 
 
-// ========================================
-// 8. DIRECTION
-// ========================================
+// ==========================================
+// 8. DIRECTION CALCULATIONS
+// ==========================================
 
 function bearingBetween(a, b) {
 
@@ -957,7 +951,6 @@ function bearingBetween(a, b) {
 function directionName(deg) {
 
     return [
-
         "North",
         "North-East",
         "East",
@@ -966,7 +959,6 @@ function directionName(deg) {
         "South-West",
         "West",
         "North-West"
-
     ][Math.round(deg / 45) % 8];
 
 }
@@ -974,40 +966,43 @@ function directionName(deg) {
 
 function getDirection(position, coords) {
 
-    const h = position.coords.heading;
+    const heading = position.coords.heading;
 
-    const s = position.coords.speed;
-
+    const speed = position.coords.speed;
 
     if (
-        h !== null &&
-        h !== undefined &&
-        !Number.isNaN(h) &&
-        s !== null &&
-        s > 0.6
+        heading !== null &&
+        heading !== undefined &&
+        Number.isFinite(heading) &&
+        speed !== null &&
+        speed > 0.6
     ) {
 
-        lastHeading = h;
+        lastHeading = heading;
 
-        previousGPS = coords;
+        previousGPS = coords.slice();
 
-        return h;
+        return heading;
 
     }
 
-
     if (!previousGPS) {
 
-        previousGPS = coords;
+        previousGPS = coords.slice();
 
-    } else if (
-        L.latLng(previousGPS).distanceTo(coords) >= 3
-    ) {
+    } else {
 
-        lastHeading =
-            bearingBetween(previousGPS, coords);
+        const distance =
+            L.latLng(previousGPS).distanceTo(coords);
 
-        previousGPS = coords;
+        if (distance >= 4) {
+
+            lastHeading =
+                bearingBetween(previousGPS, coords);
+
+            previousGPS = coords.slice();
+
+        }
 
     }
 
@@ -1016,11 +1011,9 @@ function getDirection(position, coords) {
 }
 
 
-// ========================================
-// 9. GPS FILTER
-// ========================================
-
-// Light smoothing to reduce GPS jitter.
+// ==========================================
+// 9. GPS FILTERING
+// ==========================================
 
 function smoothCoordinate(raw) {
 
@@ -1038,15 +1031,16 @@ function smoothCoordinate(raw) {
 
     const distance = old.distanceTo(next);
 
+    // Large GPS jumps are handled without
+    // dragging the marker through the map.
 
-    if (distance > 80) {
+    if (distance > 100) {
 
         filteredPoint = raw.slice();
 
         return filteredPoint.slice();
 
     }
-
 
     let alpha;
 
@@ -1064,7 +1058,6 @@ function smoothCoordinate(raw) {
 
     }
 
-
     filteredPoint = [
 
         filteredPoint[0] +
@@ -1080,9 +1073,9 @@ function smoothCoordinate(raw) {
 }
 
 
-// ========================================
-// 10. GPS WATCHER
-// ========================================
+// ==========================================
+// 10. GPS WAKE LOCK
+// ==========================================
 
 async function requestWakeLock() {
 
@@ -1105,7 +1098,11 @@ async function requestWakeLock() {
 
         }
 
-    } catch (e) {}
+    } catch (error) {
+
+        console.log("Wake lock unavailable.");
+
+    }
 
 }
 
@@ -1123,6 +1120,10 @@ document.addEventListener("visibilitychange", () => {
 
 });
 
+
+// ==========================================
+// 11. GPS WATCHER
+// ==========================================
 
 function startWatch() {
 
@@ -1145,13 +1146,9 @@ function startWatch() {
         onGPSError,
 
         {
-
             enableHighAccuracy: true,
-
             maximumAge: 0,
-
             timeout: 20000
-
         }
 
     );
@@ -1180,11 +1177,11 @@ function stopWatch() {
 }
 
 
-function onGPSError(err) {
+function onGPSError(error) {
 
     const ctx = activeCtx();
 
-    if (err.code === 1) {
+    if (error.code === 1) {
 
         stopWatch();
 
@@ -1203,7 +1200,7 @@ function onGPSError(err) {
         toast(
             ctx,
             "GPS signal unavailable. Move to an open area.",
-            3000
+            3500
         );
 
     }
@@ -1211,9 +1208,9 @@ function onGPSError(err) {
 }
 
 
-// ========================================
-// 11. LOCATE BUTTONS
-// ========================================
+// ==========================================
+// 12. LOCATE BUTTONS
+// ==========================================
 
 function locateMe(ctx) {
 
@@ -1235,20 +1232,12 @@ function locateMe(ctx) {
 
     ensureMarker(ctx);
 
-    if (ctx.marker) {
-
-        ctx.marker.setLatLng(ctx.display);
-
-    }
+    ctx.marker.setLatLng(ctx.display);
 
     ctx.map.setView(
-
         ctx.display,
-
         Math.max(ctx.map.getZoom(), 17),
-
         { animate: false }
-
     );
 
     ctx.lastPan = performance.now();
@@ -1293,7 +1282,7 @@ function fitSavedRoute() {
         detailMap.fitBounds(
             detailOriginalLine.getBounds(),
             {
-                padding: [28, 28],
+                padding: [30, 30],
                 animate: false
             }
         );
@@ -1303,9 +1292,9 @@ function fitSavedRoute() {
 }
 
 
-// ========================================
-// 12. PAGE NAVIGATION
-// ========================================
+// ==========================================
+// 13. PAGE NAVIGATION
+// ==========================================
 
 const pages = {
 
@@ -1322,14 +1311,13 @@ function showPage(name) {
 
     currentPage = name;
 
-    Object.values(pages).forEach(p => {
+    Object.values(pages).forEach(page => {
 
-        p.classList.remove("active");
+        page.classList.remove("active");
 
     });
 
     pages[name].classList.add("active");
-
 
     setTimeout(() => {
 
@@ -1351,8 +1339,7 @@ function showPage(name) {
 
         }
 
-    }, 80);
-
+    }, 100);
 
     if (
         name === "dashboard" &&
@@ -1371,13 +1358,13 @@ function showPage(name) {
 }
 
 
-function activeNav(btn) {
+function activeNav(button) {
 
     $("dashboardNav").classList.remove("active");
 
     $("trackingNav").classList.remove("active");
 
-    btn.classList.add("active");
+    button.classList.add("active");
 
 }
 
@@ -1390,10 +1377,24 @@ function stopRetracing() {
 
     $("retraceBtn").disabled = false;
 
+    $("progressText").textContent = "Retracing stopped.";
+
+    lastRetracePosition = null;
+
+    lastRetraceUpdate = 0;
+
 }
 
 
 $("dashboardNav").onclick = function() {
+
+    if (recording) {
+
+        toast(trackCtx, "Stop tracking before leaving.");
+
+        return;
+
+    }
 
     stopRetracing();
 
@@ -1408,7 +1409,13 @@ $("dashboardNav").onclick = function() {
 
 $("trackingNav").onclick = function() {
 
-    stopRetracing();
+    if (isRetracing) {
+
+        toast(detailCtx, "Stop retracing before starting tracking.");
+
+        return;
+
+    }
 
     showPage("tracking");
 
@@ -1424,22 +1431,22 @@ $("newTrackingBtn").onclick = () => {
 };
 
 
-// ========================================
-// 13. DASHBOARD
-// ========================================
+// ==========================================
+// 14. DASHBOARD AND SAVED ROUTES
+// ==========================================
 
 function loadRoutes() {
 
     if (!db) return;
 
-    const req = db.transaction("routes", "readonly")
-        .objectStore("routes")
-        .getAll();
+    const request = db.transaction(
+        "routes",
+        "readonly"
+    ).objectStore("routes").getAll();
 
+    request.onsuccess = () => {
 
-    req.onsuccess = () => {
-
-        const routes = req.result;
+        const routes = request.result;
 
         const list = $("routeList");
 
@@ -1447,7 +1454,6 @@ function loadRoutes() {
 
         $("routeCount").textContent =
             routes.length + " saved routes";
-
 
         if (!routes.length) {
 
@@ -1463,7 +1469,6 @@ function loadRoutes() {
 
         }
 
-
         routes.sort((a, b) => b.id - a.id)
             .forEach(route => {
 
@@ -1476,7 +1481,6 @@ function loadRoutes() {
                 const date = document.createElement("p");
 
                 const btn = document.createElement("button");
-
 
                 card.className = "route-card";
 
@@ -1494,7 +1498,6 @@ function loadRoutes() {
 
                 btn.onclick = () => openRoute(route.id);
 
-
                 card.append(title, pts, date, btn);
 
                 list.appendChild(card);
@@ -1506,47 +1509,39 @@ function loadRoutes() {
 }
 
 
-// ========================================
-// 14. MAIN GPS UPDATE
-// ========================================
+// ==========================================
+// 15. GPS UPDATE
+// ==========================================
 
 function onFix(position) {
 
     const raw = [
-
         position.coords.latitude,
-
         position.coords.longitude
-
     ];
 
-    const acc = position.coords.accuracy;
+    const accuracy = position.coords.accuracy;
+
+    if (
+        !Number.isFinite(raw[0]) ||
+        !Number.isFinite(raw[1]) ||
+        !Number.isFinite(accuracy)
+    ) return;
 
     const heading = getDirection(position, raw);
 
-
     lastFix = {
-
-        coords: raw,
-
-        acc
-
+        coords: raw.slice(),
+        acc: accuracy,
+        timestamp: position.timestamp
     };
 
 
-    // Update marker targets.
+    // Update the location marker targets.
 
     [trackCtx, detailCtx].forEach(ctx => {
 
         ctx.target = raw.slice();
-
-        ctx.heading = heading;
-
-        if (!ctx.display) {
-
-            ctx.display = raw.slice();
-
-        }
 
         if (!ctx.centered && ctx.follow) {
 
@@ -1555,29 +1550,29 @@ function onFix(position) {
             ctx.display = raw.slice();
 
             ctx.map.setView(
-
                 raw,
-
                 ctx === detailCtx ? 18 : 17,
-
                 { animate: false }
-
             );
+
+        }
+
+        if (!isRetracing || ctx !== detailCtx) {
+
+            ctx.heading = heading;
 
         }
 
     });
 
 
-    // ====================================
-    // RECORD ROUTE
-    // ====================================
+    // ======================================
+    // NORMAL TRACKING
+    // ======================================
 
     if (recording) {
 
-        // Reject weak GPS fixes, but don't require 100m accuracy.
-
-        if (acc <= 60) {
+        if (accuracy <= 50) {
 
             const point = smoothCoordinate(raw);
 
@@ -1588,21 +1583,21 @@ function onFix(position) {
                 ? L.latLng(last).distanceTo(point)
                 : Infinity;
 
-            const elapsed = Date.now() - lastRecordedAt;
+            const elapsed =
+                Date.now() - lastRecordedAt;
 
-
-            // Record movement and avoid excessive GPS noise.
+            // Save points only when there is real movement.
+            // Periodic samples prevent large gaps.
 
             if (
                 !last ||
-                distance >= 2.2 ||
-                (elapsed >= 3500 && distance >= 0.8)
+                distance >= 2.5 ||
+                (elapsed >= 4000 && distance >= 0.9)
             ) {
 
                 routeCoordinates.push(point);
 
                 lastRecordedAt = Date.now();
-
 
                 if (!trackingOutline) {
 
@@ -1616,7 +1611,6 @@ function onFix(position) {
                             lineJoin: "round"
                         }
                     ).addTo(map);
-
 
                     trackingLine = L.polyline(
                         routeCoordinates,
@@ -1637,39 +1631,36 @@ function onFix(position) {
 
                 }
 
-
                 $("pointCount").textContent =
                     routeCoordinates.length;
 
             }
-
 
             $("trackingStatus").textContent =
                 routeCoordinates.length < 2
                     ? "GPS found — start moving"
                     : "Recording route";
 
-
         } else {
 
             $("trackingStatus").textContent =
-                "GPS accuracy weak (" +
-                Math.round(acc) +
-                " m) — waiting for a better fix";
+                "Weak GPS (" +
+                Math.round(accuracy) +
+                " m accuracy) — waiting";
 
         }
 
     }
 
 
-    // ====================================
+    // ======================================
     // GPS INFORMATION
-    // ====================================
+    // ======================================
 
     if (currentPage === "tracking") {
 
         $("accuracy").textContent =
-            Math.round(acc) + " m";
+            Math.round(accuracy) + " m";
 
         $("directionText").textContent =
             directionName(heading);
@@ -1677,9 +1668,9 @@ function onFix(position) {
     }
 
 
-    // ====================================
+    // ======================================
     // RETRACING
-    // ====================================
+    // ======================================
 
     if (isRetracing) {
 
@@ -1689,16 +1680,16 @@ function onFix(position) {
             Math.round(heading) +
             "°";
 
-        updateProgress(raw);
+        updateProgress(raw, accuracy);
 
     }
 
 }
 
 
-// ========================================
-// 15. START TRACKING
-// ========================================
+// ==========================================
+// 16. START NORMAL TRACKING
+// ==========================================
 
 $("startBtn").onclick = function() {
 
@@ -1720,8 +1711,11 @@ $("startBtn").onclick = function() {
 
     if (recording) return;
 
+    if (isRetracing) {
 
-    stopRetracing();
+        stopRetracing();
+
+    }
 
     routeCoordinates = [];
 
@@ -1732,7 +1726,6 @@ $("startBtn").onclick = function() {
     previousGPS = null;
 
     lastHeading = null;
-
 
     if (trackingLine) {
 
@@ -1750,41 +1743,33 @@ $("startBtn").onclick = function() {
 
     trackingOutline = null;
 
-
     trackingOutline = L.polyline([], {
 
         color: "#ffffff",
-
         weight: 9,
-
         opacity: 0.95,
-
         lineCap: "round",
-
         lineJoin: "round"
 
     }).addTo(map);
-
 
     trackingLine = L.polyline([], {
 
         color: "#075be8",
-
         weight: 5,
-
         opacity: 1,
-
         lineCap: "round",
-
         lineJoin: "round"
 
     }).addTo(map);
-
 
     $("pointCount").textContent = "0";
 
     $("trackingStatus").textContent = "Waiting for GPS";
 
+    $("accuracy").textContent = "--";
+
+    $("directionText").textContent = "Waiting for GPS";
 
     recording = true;
 
@@ -1792,16 +1777,13 @@ $("startBtn").onclick = function() {
 
     $("stopBtn").disabled = false;
 
-
     setFollow(trackCtx, true);
 
     trackCtx.centered = false;
 
-
     showPage("tracking");
 
     startWatch();
-
 
     if (lastFix) {
 
@@ -1812,11 +1794,13 @@ $("startBtn").onclick = function() {
 };
 
 
-// ========================================
-// 16. STOP TRACKING
-// ========================================
+// ==========================================
+// 17. STOP NORMAL TRACKING
+// ==========================================
 
 function stopTracking() {
+
+    if (!recording) return;
 
     recording = false;
 
@@ -1825,7 +1809,6 @@ function stopTracking() {
     $("stopBtn").disabled = true;
 
     $("trackingStatus").textContent = "Stopped";
-
 
     if (routeCoordinates.length >= 2) {
 
@@ -1838,7 +1821,7 @@ function stopTracking() {
     } else {
 
         alert(
-            "Not enough GPS movement was recorded. Check location permission and GPS signal, then record a longer walk."
+            "Not enough GPS movement was recorded. Check your location permission and GPS signal, then record a longer journey."
         );
 
     }
@@ -1849,9 +1832,9 @@ function stopTracking() {
 $("stopBtn").onclick = stopTracking;
 
 
-// ========================================
-// 17. SAVE ROUTE
-// ========================================
+// ==========================================
+// 18. SAVE ROUTE
+// ==========================================
 
 $("saveBtn").onclick = () => {
 
@@ -1865,7 +1848,6 @@ $("saveBtn").onclick = () => {
 
     }
 
-
     const route = {
 
         name,
@@ -1878,13 +1860,14 @@ $("saveBtn").onclick = () => {
 
     };
 
+    const transaction = db.transaction(
+        "routes",
+        "readwrite"
+    );
 
-    const tx = db.transaction("routes", "readwrite");
+    transaction.objectStore("routes").add(route);
 
-    tx.objectStore("routes").add(route);
-
-
-    tx.oncomplete = () => {
+    transaction.oncomplete = () => {
 
         pendingSave = false;
 
@@ -1896,8 +1879,7 @@ $("saveBtn").onclick = () => {
 
     };
 
-
-    tx.onerror = () => {
+    transaction.onerror = () => {
 
         alert("Could not save route.");
 
@@ -1915,9 +1897,9 @@ $("cancelBtn").onclick = () => {
 };
 
 
-// ========================================
-// 18. OPEN SAVED ROUTE
-// ========================================
+// ==========================================
+// 19. OPEN SAVED ROUTE
+// ==========================================
 
 function openRoute(id) {
 
@@ -1925,18 +1907,16 @@ function openRoute(id) {
 
     stopRetracing();
 
+    const request = db.transaction(
+        "routes",
+        "readonly"
+    ).objectStore("routes").get(id);
 
-    const req = db.transaction("routes", "readonly")
-        .objectStore("routes")
-        .get(id);
+    request.onsuccess = () => {
 
-
-    req.onsuccess = () => {
-
-        selectedRoute = req.result;
+        selectedRoute = request.result;
 
         if (!selectedRoute) return;
-
 
         $("detailName").textContent =
             selectedRoute.name;
@@ -1947,24 +1927,17 @@ function openRoute(id) {
         $("detailPoints").textContent =
             selectedRoute.coordinates.length + " GPS points";
 
-
         $("retraceDirection").textContent = "Waiting for GPS";
 
         $("distanceFromRoute").textContent = "--";
 
+        $("progressText").textContent = "Ready to retrace.";
+
+        $("retraceBtn").disabled = false;
 
         setFollow(detailCtx, false);
 
-        detailCtx.centered = false;
-
-        detailCtx.marker = null;
-
-        detailCtx.arrow = null;
-
-        detailCtx.display = null;
-
-        detailCtx.target = null;
-
+        resetMarker(detailCtx);
 
         showPage("detail");
 
@@ -1972,23 +1945,22 @@ function openRoute(id) {
 
         drawOriginalRoute();
 
-
         setTimeout(() => {
 
             detailMap.invalidateSize();
 
             fitSavedRoute();
 
-        }, 120);
+        }, 150);
 
     };
 
 }
 
 
-// ========================================
-// 19. DRAW SAVED ROUTE
-// ========================================
+// ==========================================
+// 20. DRAW SAVED ROUTE
+// ==========================================
 
 function drawOriginalRoute() {
 
@@ -1997,50 +1969,178 @@ function drawOriginalRoute() {
         remainingLine,
         completedLine
 
-    ].forEach(l => {
+    ].forEach(line => {
 
-        if (l) {
+        if (line && detailMap.hasLayer(line)) {
 
-            detailMap.removeLayer(l);
+            detailMap.removeLayer(line);
 
         }
 
     });
 
+    detailOriginalLine = null;
 
     remainingLine = null;
 
     completedLine = null;
 
-
     detailOriginalLine = L.polyline(
         selectedRoute.coordinates,
         {
-
             color: "#2563eb",
-
             weight: 5,
-
             opacity: 0.85,
-
             lineCap: "round",
-
             lineJoin: "round"
-
         }
     ).addTo(detailMap);
 
 }
 
 
-// ========================================
-// 20. START RETRACING
-// ========================================
+// ==========================================
+// 21. ROUTE GEOMETRY
+// ==========================================
+
+// Find the closest position on a line segment,
+// not just the closest saved GPS coordinate.
+
+function closestPointOnSegment(
+    current,
+    start,
+    end
+) {
+
+    const lat0 = current[0] * Math.PI / 180;
+
+    const scaleX =
+        111320 * Math.cos(lat0);
+
+    const scaleY = 111320;
+
+    const bx =
+        (end[1] - start[1]) * scaleX;
+
+    const by =
+        (end[0] - start[0]) * scaleY;
+
+    const px =
+        (current[1] - start[1]) * scaleX;
+
+    const py =
+        (current[0] - start[0]) * scaleY;
+
+    const lengthSquared = bx * bx + by * by;
+
+    let t = 0;
+
+    if (lengthSquared > 0) {
+
+        t = clamp(
+            (px * bx + py * by) / lengthSquared,
+            0,
+            1
+        );
+
+    }
+
+    const closest = [
+
+        start[0] + (end[0] - start[0]) * t,
+
+        start[1] + (end[1] - start[1]) * t
+
+    ];
+
+    const distance = Math.hypot(
+        px - bx * t,
+        py - by * t
+    );
+
+    return {
+        point: closest,
+        distance,
+        fraction: t
+    };
+
+}
+
+
+// ==========================================
+// 22. FIND NEAREST ROUTE SEGMENT
+// ==========================================
+
+function findNearestRouteSegment(current) {
+
+    if (reverseCoordinates.length < 2) {
+
+        return null;
+
+    }
+
+    const total = reverseCoordinates.length - 1;
+
+    // Search primarily near the current progress.
+    // This prevents GPS jumps from skipping large
+    // portions of the route.
+
+    const searchStart = Math.max(
+        0,
+        progressIndex - 2
+    );
+
+    const searchEnd = Math.min(
+        total - 1,
+        progressIndex + 100
+    );
+
+    let best = null;
+
+    for (
+        let i = searchStart;
+        i <= searchEnd;
+        i++
+    ) {
+
+        const result = closestPointOnSegment(
+            current,
+            reverseCoordinates[i],
+            reverseCoordinates[i + 1]
+        );
+
+        if (!best || result.distance < best.distance) {
+
+            best = {
+
+                index: i,
+
+                distance: result.distance,
+
+                point: result.point,
+
+                fraction: result.fraction
+
+            };
+
+        }
+
+    }
+
+    return best;
+
+}
+
+
+// ==========================================
+// 23. START RETRACING
+// ==========================================
 
 $("retraceBtn").onclick = function() {
 
     if (
         !selectedRoute ||
+        !selectedRoute.coordinates ||
         selectedRoute.coordinates.length < 2
     ) {
 
@@ -2050,7 +2150,6 @@ $("retraceBtn").onclick = function() {
 
     }
 
-
     if (!navigator.geolocation) {
 
         alert("GPS is not supported.");
@@ -2059,61 +2158,60 @@ $("retraceBtn").onclick = function() {
 
     }
 
-
-    isRetracing = true;
-
-    progressIndex = 0;
+    // Reverse the saved journey.
 
     reverseCoordinates =
         [...selectedRoute.coordinates].reverse();
 
+    progressIndex = 0;
+
+    lastRetracePosition = null;
+
+    lastRetraceUpdate = 0;
+
+    isRetracing = true;
 
     drawOriginalRoute();
 
+    // Green line = remaining route.
 
     remainingLine = L.polyline(
         reverseCoordinates,
         {
-
             color: "#16a34a",
-
             weight: 6,
-
-            opacity: 0.95
-
+            opacity: 0.95,
+            lineCap: "round",
+            lineJoin: "round"
         }
     ).addTo(detailMap);
 
+    // Grey line = completed route.
 
     completedLine = L.polyline(
         [],
         {
-
             color: "#94a3b8",
-
             weight: 5,
-
-            opacity: 0.9
-
+            opacity: 0.95,
+            lineCap: "round",
+            lineJoin: "round"
         }
     ).addTo(detailMap);
-
 
     $("progressPanel").style.display = "flex";
 
     $("progressText").textContent =
-        lastFix
-            ? "Follow the green line back."
-            : "Waiting for your current GPS location...";
+        "Waiting for GPS location...";
 
-
-    $("retraceDirection").textContent = "Waiting for GPS";
+    $("retraceDirection").textContent =
+        "Waiting for GPS";
 
     $("distanceFromRoute").textContent = "--";
 
-
     this.disabled = true;
 
+    resetMarker(detailCtx);
 
     detailCtx.centered = false;
 
@@ -2123,146 +2221,227 @@ $("retraceBtn").onclick = function() {
 
     startWatch();
 
-
-    if (lastFix) {
+    if (lastFix && lastFix.acc <= 40) {
 
         locateMe(detailCtx);
 
-        detailMap.setZoom(18, {
-            animate: false
-        });
-
-        updateProgress(lastFix.coords);
-
-    } else {
-
-        fitSavedRoute();
+        updateProgress(
+            lastFix.coords,
+            lastFix.acc
+        );
 
     }
 
 };
 
 
-// ========================================
-// 21. RETRACING PROGRESS
-// ========================================
+// ==========================================
+// 24. RETRACING PROGRESS
+// ==========================================
 
-function updateProgress(current) {
+function updateProgress(current, accuracy) {
 
     if (
+        !isRetracing ||
         !reverseCoordinates.length ||
         !remainingLine ||
         !completedLine
     ) return;
 
+    // Reject inaccurate readings.
 
-    const cur = L.latLng(current);
+    if (accuracy > 40) {
 
-    let nearestIndex = progressIndex;
+        $("progressText").textContent =
+            "GPS accuracy is weak (" +
+            Math.round(accuracy) +
+            " m). Waiting for a better signal.";
 
-    let nearestDistance = Infinity;
+        return;
+
+    }
+
+    const nearest =
+        findNearestRouteSegment(current);
+
+    if (!nearest) return;
+
+    const distance = nearest.distance;
+
+    $("distanceFromRoute").textContent =
+        Math.round(distance) + " m";
 
 
-    const end = Math.min(
-        reverseCoordinates.length,
-        progressIndex + 250
+    // Off-route detection.
+    // Do not advance progress when GPS is far away.
+
+    if (distance > 40) {
+
+        $("progressText").textContent =
+            "You are off the recorded route. " +
+            "Move closer to the green line.";
+
+        $("retraceDirection").textContent =
+            "Off route";
+
+        return;
+
+    }
+
+
+    // Calculate fractional progress along a segment.
+
+    const calculatedProgress =
+        nearest.index + nearest.fraction;
+
+
+    // Prevent backward movement and large forward jumps.
+
+    const maxAllowedJump = 8;
+
+    const nextProgress = Math.min(
+        calculatedProgress,
+        progressIndex + maxAllowedJump
     );
-
-
-    for (
-        let i = progressIndex;
-        i < end;
-        i++
-    ) {
-
-        const d = cur.distanceTo(reverseCoordinates[i]);
-
-        if (d < nearestDistance) {
-
-            nearestDistance = d;
-
-            nearestIndex = i;
-
-        }
-
-    }
-
-
-    if (
-        nearestDistance > 60 &&
-        end < reverseCoordinates.length
-    ) {
-
-        for (
-            let i = end;
-            i < reverseCoordinates.length;
-            i++
-        ) {
-
-            const d = cur.distanceTo(reverseCoordinates[i]);
-
-            if (d < nearestDistance) {
-
-                nearestDistance = d;
-
-                nearestIndex = i;
-
-            }
-
-        }
-
-    }
-
 
     progressIndex = Math.max(
         progressIndex,
-        nearestIndex
+        nextProgress
     );
 
 
-    completedLine.setLatLngs(
-        reverseCoordinates.slice(0, progressIndex + 1)
-    );
+    // Update completed and remaining route.
 
-    remainingLine.setLatLngs(
-        reverseCoordinates.slice(progressIndex)
-    );
-
-
-    const total = reverseCoordinates.length;
-
-    const pct = Math.round(
-        progressIndex / Math.max(1, total - 1) * 100
-    );
-
-
-    $("progressText").textContent =
-        pct + "% completed along recorded route";
-
-    $("distanceFromRoute").textContent =
-        Math.round(nearestDistance) + " m";
-
+    const completedCoordinates = [
+        ...reverseCoordinates.slice(0, progressIndex + 1)
+    ];
 
     if (
-        progressIndex >= total - 1 &&
-        nearestDistance <= 20
+        progressIndex < reverseCoordinates.length - 1
     ) {
+
+        const currentSegmentIndex =
+            Math.floor(progressIndex);
+
+        const fraction =
+            progressIndex - currentSegmentIndex;
+
+        const start =
+            reverseCoordinates[currentSegmentIndex];
+
+        const end =
+            reverseCoordinates[currentSegmentIndex + 1];
+
+        const interpolated = [
+
+            start[0] +
+            (end[0] - start[0]) * fraction,
+
+            start[1] +
+            (end[1] - start[1]) * fraction
+
+        ];
+
+        completedCoordinates.push(interpolated);
+
+    }
+
+    completedLine.setLatLngs(completedCoordinates);
+
+    const remainingIndex =
+        Math.floor(progressIndex);
+
+    const remainingCoordinates = [
+
+        reverseCoordinates[remainingIndex],
+
+        ...reverseCoordinates.slice(remainingIndex + 1)
+
+    ];
+
+    remainingLine.setLatLngs(remainingCoordinates);
+
+
+    // Calculate progress percentage.
+
+    const total = reverseCoordinates.length - 1;
+
+    const percentage = Math.round(
+        progressIndex / total * 100
+    );
+
+    $("progressText").textContent =
+        percentage + "% completed | " +
+        Math.round(distance) +
+        " m from route";
+
+
+    // Calculate direction towards the next route point.
+
+    const nextIndex = Math.min(
+        reverseCoordinates.length - 1,
+        Math.floor(progressIndex) + 1
+    );
+
+    const nextPoint =
+        reverseCoordinates[nextIndex];
+
+    const routeBearing =
+        bearingBetween(current, nextPoint);
+
+    detailCtx.heading = routeBearing;
+
+    $("retraceDirection").textContent =
+        directionName(routeBearing) +
+        " | " +
+        Math.round(routeBearing) +
+        "°";
+
+
+    // Check whether the original starting point
+    // has actually been reached.
+
+    const destination =
+        reverseCoordinates[reverseCoordinates.length - 1];
+
+    const destinationDistance =
+        L.latLng(current).distanceTo(destination);
+
+    if (
+        progressIndex >= total - 0.5 &&
+        destinationDistance <= 20
+    ) {
+
+        progressIndex = total;
+
+        completedLine.setLatLngs(reverseCoordinates);
+
+        remainingLine.setLatLngs([]);
 
         $("progressText").textContent =
             "You have reached your original starting point.";
 
-        stopRetracing();
+        $("distanceFromRoute").textContent =
+            Math.round(destinationDistance) + " m";
 
         $("retraceDirection").textContent = "Arrived";
+
+        stopRetracing();
+
+        toast(
+            detailCtx,
+            "You have reached your destination!",
+            4000
+        );
 
     }
 
 }
 
 
-// ========================================
-// 22. STOP RETRACING
-// ========================================
+// ==========================================
+// 25. STOP RETRACING
+// ==========================================
 
 $("stopRetraceBtn").onclick = () => {
 
@@ -2271,18 +2450,60 @@ $("stopRetraceBtn").onclick = () => {
     $("retraceDirection").textContent =
         "Retracing stopped";
 
+    $("progressText").textContent =
+        "You can start retracing again.";
+
 };
 
 
-// ========================================
-// 23. BACK BUTTON
-// ========================================
+// ==========================================
+// 26. BACK BUTTON
+// ==========================================
 
 $("backBtn").onclick = () => {
+
+    if (isRetracing) {
+
+        stopRetracing();
+
+    }
 
     $("dashboardNav").click();
 
 };
+
+
+// ==========================================
+// 27. INITIALISE
+// ==========================================
+
+window.addEventListener("online", () => {
+
+    const ctx = activeCtx();
+
+    if (ctx) {
+
+        toast(ctx, "Internet connection restored.");
+
+    }
+
+});
+
+window.addEventListener("offline", () => {
+
+    const ctx = activeCtx();
+
+    if (ctx) {
+
+        toast(
+            ctx,
+            "Internet disconnected. Map tiles may not load.",
+            3500
+        );
+
+    }
+
+});
 
 </script>
 
