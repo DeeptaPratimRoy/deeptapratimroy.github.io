@@ -446,7 +446,7 @@ let timerInterval = null;
 let heading = 0;
 let headingAvailable = false;
 let headingMode = true;
-let buildingsEnabled = true;
+let buildingsEnabled = false;
 
 let lastRecordedPoint = null;
 let retraceCoordinates = [];
@@ -456,6 +456,10 @@ let retraceTotalDistance = 0;
 let lastRetraceUpdate = 0;
 
 let currentMarkerElement = null;
+let detailMarker = null;
+let followUser = true;
+let lastCameraUpdate = 0;
+let compassListening = false;
 
 const MAX_ACCURACY = 60;
 const MIN_RECORD_DISTANCE = 3;
@@ -480,18 +484,18 @@ function setHeader(text) {
 }
 
 function showPage(page) {
-    document.querySelectorAll(".page").forEach(p => {
-        p.classList.remove("active");
-    });
-
+    document.querySelectorAll(".page").forEach(p => p.classList.remove("active"));
     document.getElementById(page).classList.add("active");
     currentPage = page;
 
-    setTimeout(() => {
-        if (trackMap) trackMap.resize();
-        if (detailMap) detailMap.resize();
-    }, 150);
+    requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+            if (page === "tracking" && trackMap) trackMap.resize();
+            if (page === "detail" && detailMap) detailMap.resize();
+        });
+    });
 }
+
 
 function formatDistance(meters) {
     if (!Number.isFinite(meters)) return "--";
@@ -768,49 +772,39 @@ function updateLine(map, sourceId, coordinates) {
     });
 }
 
-function initializeMaps() {
+function initializeTrackMap() {
+    if (trackMap) return;
     trackMap = createMap("mapTrack");
-
     trackMap.on("load", () => {
         trackMapReady = true;
-
-        add3DBuildings(trackMap);
+        if (buildingsEnabled) add3DBuildings(trackMap);
         addTrackLayers(trackMap);
         updateLine(trackMap, "recorded-route", routeCoordinates);
-
         if (currentPosition) {
             trackMap.setCenter(currentPosition);
+            updatePositionMarker(currentPosition);
         }
+        trackMap.resize();
     });
+    trackMap.on("dragstart", () => { followUser = false; });
+    trackMap.on("error", event => console.warn("Tracking map error:", event.error));
+    trackMap.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "bottom-right");
+}
 
-    trackMap.on("error", event => {
-        console.warn("Tracking map error:", event.error);
-    });
-
+function initializeDetailMap() {
+    if (detailMap) return;
     detailMap = createMap("mapDetail");
-
     detailMap.on("load", () => {
         detailMapReady = true;
-
-        add3DBuildings(detailMap);
+        if (buildingsEnabled) add3DBuildings(detailMap);
         addDetailLayers(detailMap);
-
-        if (currentRoute) {
-            drawOriginalRoute();
-            if (retracing) drawRetraceLines();
-        }
+        if (currentRoute) drawOriginalRoute();
+        if (retracing) drawRetraceLines();
+        if (currentPosition) updatePositionMarker(currentPosition);
+        detailMap.resize();
     });
-
-    detailMap.on("error", event => {
-        console.warn("Detail map error:", event.error);
-    });
-
-    trackMap.addControl(
-        new maplibregl.NavigationControl({
-            visualizePitch: true
-        }),
-        "bottom-right"
-    );
+    detailMap.on("dragstart", () => { followUser = false; });
+    detailMap.on("error", event => console.warn("Detail map error:", event.error));
 }
 
 
@@ -882,6 +876,7 @@ function handleOrientation(event) {
 
 async function enableCompass() {
     try {
+        if (compassListening) return;
         if (typeof DeviceOrientationEvent === "undefined") {
             toast("This device does not provide compass data.");
             return;
@@ -908,6 +903,7 @@ async function enableCompass() {
             handleOrientation,
             true
         );
+        compassListening = true;
 
         toast("Compass enabled");
     } catch (error) {
@@ -917,19 +913,25 @@ async function enableCompass() {
 }
 
 function toggleHeadingMode() {
-    headingMode = !headingMode;
-
-    if (headingMode) {
+    if (!headingMode || !headingAvailable) {
+        headingMode = true;
         enableCompass();
         toast("Heading-up mode");
     } else {
+        headingMode = false;
         resetNorth();
         toast("North-up mode");
     }
 }
 
+
 function resetNorth() {
     headingMode = false;
+    if (compassListening) {
+        window.removeEventListener("deviceorientationabsolute", handleOrientation, true);
+        window.removeEventListener("deviceorientation", handleOrientation, true);
+        compassListening = false;
+    }
 
     [trackMap, detailMap].forEach(map => {
         if (map) {
@@ -943,24 +945,19 @@ function resetNorth() {
 }
 
 function updateMapCamera(map, position) {
-    if (!map || !position) return;
+    if (!map || !position || !followUser) return;
+    const now = performance.now();
+    if (now - lastCameraUpdate < 650) return;
+    lastCameraUpdate = now;
 
-    if (headingMode && headingAvailable) {
-        map.easeTo({
-            center: position,
-            bearing: heading,
-            pitch: 58,
-            zoom: Math.max(map.getZoom(), 16.5),
-            duration: 250,
-            essential: true
-        });
-    } else {
-        map.easeTo({
-            center: position,
-            duration: 250,
-            essential: true
-        });
-    }
+    map.easeTo({
+        center: position,
+        bearing: headingMode && headingAvailable ? heading : 0,
+        pitch: headingMode ? 45 : 0,
+        zoom: Math.max(map.getZoom(), 16),
+        duration: 450,
+        essential: true
+    });
 }
 
 
@@ -1014,27 +1011,21 @@ function createPositionMarker() {
 function updatePositionMarker(position) {
     if (trackMapReady && trackMap) {
         if (!marker) {
-            marker = createPositionMarker()
-                .setLngLat(position)
-                .addTo(trackMap);
+            marker = createPositionMarker().setLngLat(position).addTo(trackMap);
         } else {
             marker.setLngLat(position);
         }
     }
 
     if (detailMapReady && detailMap && currentPage === "detail") {
-        if (!detailMap.getLayer("current-location-dot")) {
-            // The live marker is created separately for the detail map.
-            if (!window.detailMarker) {
-                window.detailMarker = createPositionMarker()
-                    .setLngLat(position)
-                    .addTo(detailMap);
-            }
-        } else if (window.detailMarker) {
-            window.detailMarker.setLngLat(position);
+        if (!detailMarker) {
+            detailMarker = createPositionMarker().setLngLat(position).addTo(detailMap);
+        } else {
+            detailMarker.setLngLat(position);
         }
     }
 }
+
 
 function updateGPSMessage(message) {
     document.getElementById("gpsMessage").textContent = message;
@@ -1156,7 +1147,7 @@ function recordPoint(point) {
     if (!point || !recording || paused) return;
 
     if (lastRecordedPoint) {
-        const distance = distanceBetween(lastRecordedPoint, point);
+        const distance = distanceBetween(lastRecordedPoint.point, point);
 
         if (distance < MIN_RECORD_DISTANCE) return;
 
@@ -1248,6 +1239,8 @@ function finishRecording() {
         startTime = null;
     }
 
+    stopWatch();
+    releaseWakeLock();
     document.getElementById("saveModal").classList.add("show");
     document.getElementById("routeName").value = "";
     setHeader("Finished");
@@ -1405,6 +1398,8 @@ async function renderRoutes() {
 
 async function openTracking() {
     showPage("tracking");
+    initializeTrackMap();
+    followUser = true;
 
     tracking = true;
 
@@ -1413,6 +1408,7 @@ async function openTracking() {
 
     if (currentPosition && trackMap) {
         trackMap.setCenter(currentPosition);
+        updatePositionMarker(currentPosition);
     }
 
     setHeader("Tracking");
@@ -1423,16 +1419,17 @@ function backToDashboard() {
         const shouldFinish = confirm(
             "You are recording. Finish and save this route first?"
         );
-
-        if (shouldFinish) {
-            finishRecording();
-            return;
-        }
+        if (!shouldFinish) return;
+        finishRecording();
+        return;
     }
 
     if (retracing) stopRetracing();
 
     tracking = false;
+    stopWatch();
+    releaseWakeLock();
+    followUser = false;
     showPage("dashboard");
     setHeader("Ready");
     renderRoutes();
@@ -1444,6 +1441,7 @@ function locateMe() {
         return;
     }
 
+    followUser = true;
     const map = currentPage === "detail" ? detailMap : trackMap;
 
     if (map) {
@@ -1482,6 +1480,8 @@ async function openRoute(id) {
     retraceProgress = 0;
 
     showPage("detail");
+    followUser = false;
+    initializeDetailMap();
 
     document.getElementById("detailTitle").textContent =
         currentRoute.name || "Saved Route";
@@ -1509,16 +1509,8 @@ async function openRoute(id) {
     document.getElementById("stopRetraceButton").style.display = "none";
 
     if (detailMapReady) {
+        detailMap.resize();
         drawOriginalRoute();
-    }
-
-    if (coords.length > 0 && detailMap) {
-        detailMap.flyTo({
-            center: coords[0],
-            zoom: 16,
-            pitch: 55,
-            duration: 500
-        });
     }
 
     startWatch();
@@ -1537,25 +1529,23 @@ function drawOriginalRoute() {
 }
 
 function fitDetailRoute() {
-    if (!currentRoute || !detailMapReady) return;
-
+    if (!currentRoute || !detailMapReady || !detailMap) return;
     const coords = currentRoute.coordinates || [];
     if (!coords.length) return;
-
-    const bounds = new maplibregl.LngLatBounds(
-        coords[0],
-        coords[0]
-    );
-
+    if (coords.length === 1) {
+        detailMap.jumpTo({ center: coords[0], zoom: 17, pitch: 0, bearing: 0 });
+        return;
+    }
+    const bounds = new maplibregl.LngLatBounds(coords[0], coords[0]);
     coords.forEach(point => bounds.extend(point));
-
     detailMap.fitBounds(bounds, {
         padding: 65,
         maxZoom: 17,
-        duration: 600,
-        pitch: 45
+        duration: 0,
+        pitch: 0
     });
 }
+
 
 async function deleteCurrentRoute() {
     if (!currentRouteId) return;
@@ -1563,6 +1553,8 @@ async function deleteCurrentRoute() {
     if (!confirm("Delete this saved route permanently?")) return;
 
     await removeRoute(currentRouteId);
+    stopWatch();
+    releaseWakeLock();
 
     currentRouteId = null;
     currentRoute = null;
@@ -1577,6 +1569,15 @@ async function deleteCurrentRoute() {
 /* =====================================================
    RETRACING
 ===================================================== */
+
+function drawRetraceLines() {
+    if (!detailMapReady || !detailMap || !retracing || retraceCoordinates.length < 2) return;
+    const index = Math.max(0, Math.min(retraceCoordinates.length - 1, Math.floor(retraceProgress)));
+    const completed = retraceCoordinates.slice(0, index + 1);
+    const remaining = retraceCoordinates.slice(index);
+    updateLine(detailMap, "completed-route", completed);
+    updateLine(detailMap, "remaining-route", remaining);
+}
 
 function startRetracing() {
     if (!currentRoute || currentRoute.coordinates.length < 2) {
@@ -1602,6 +1603,7 @@ function startRetracing() {
     lastRetraceUpdate = 0;
 
     retracing = true;
+    followUser = true;
 
     document.getElementById("retraceButton").style.display = "none";
     document.getElementById("stopRetraceButton").style.display = "block";
@@ -1796,25 +1798,27 @@ function updateRetracing(position) {
         document.getElementById("retraceStatus").textContent =
             "You have reached the destination!";
         toast("Retracing completed");
-        stopRetracing();
+        stopRetracing(true);
     }
 }
 
-function stopRetracing() {
+function stopRetracing(preserveStatus = false) {
     retracing = false;
 
     document.getElementById("retraceButton").style.display = "block";
     document.getElementById("stopRetraceButton").style.display = "none";
 
-    document.getElementById("retraceStatus").textContent =
-        "Retracing stopped.";
+    if (!preserveStatus) {
+        document.getElementById("retraceStatus").textContent =
+            "Retracing stopped.";
+    }
 
     updateLine(detailMap, "remaining-route", []);
     updateLine(detailMap, "completed-route", []);
 
     if (currentRoute) drawOriginalRoute();
 
-    toast("Retracing stopped");
+    toast(preserveStatus ? "Retracing completed" : "Retracing stopped");
 }
 
 
@@ -1826,8 +1830,6 @@ async function initializeApp() {
     try {
         await openDatabase();
         await renderRoutes();
-
-        initializeMaps();
 
         startTimerLoop();
 
@@ -1845,8 +1847,14 @@ function startTimerLoop() {
 }
 
 document.addEventListener("visibilitychange", async () => {
-    if (document.visibilityState === "visible" && recording) {
-        await acquireWakeLock();
+    if (document.visibilityState === "visible") {
+        if (recording || retracing) await acquireWakeLock();
+        if (tracking || recording || retracing || (currentPage === "detail" && currentRoute)) {
+            startWatch();
+        }
+    } else if (!recording && !retracing) {
+        stopWatch();
+        releaseWakeLock();
     }
 });
 
