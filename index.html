@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -762,6 +761,10 @@ let wakeLock = null;
 let recording = false;
 
 let routeCoordinates = [];
+
+let routeTimestamps = [];
+
+let routeAccuracies = [];
 
 let trackingLine = null;
 
@@ -1602,6 +1605,11 @@ function onFix(position) {
 
                 routeCoordinates.push(point);
 
+                const pointTime = Math.floor(Date.now() / 1000);
+                const previousTime = routeTimestamps[routeTimestamps.length - 1] || 0;
+                routeTimestamps.push(Math.max(pointTime, previousTime + 1));
+                routeAccuracies.push(Math.max(3, Math.min(50, acc)));
+
                 lastRecordedAt = Date.now();
 
 
@@ -1635,6 +1643,8 @@ function onFix(position) {
                     trackingOutline.addLatLng(point);
 
                     trackingLine.addLatLng(point);
+
+                    maybeMatchLiveRoute();
 
                 }
 
@@ -1698,6 +1708,178 @@ function onFix(position) {
 
 
 // ========================================
+// ========================================
+// ROAD MATCHING (live batches plus saved-route refinement)
+// ========================================
+
+const ROAD_MATCH_BASE = "https://routing.openstreetmap.de/routed-foot";
+const ROAD_MATCH_CHUNK_SIZE = 60;
+const LIVE_MATCH_MIN_POINTS = 8;
+const LIVE_MATCH_NEW_POINTS = 12;
+const LIVE_MATCH_OVERLAP = 3;
+
+let lastRoadMatchRequestAt = 0;
+let liveMatchedCoordinates = [];
+let liveMatchThroughIndex = -1;
+let liveMatchLastAttemptIndex = -1;
+let liveMatchInFlight = false;
+let liveMatchSession = 0;
+
+function delay(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+async function requestMatchedChunk(coordinates, accuracies = [], timestamps = []) {
+    if (!Array.isArray(coordinates) || coordinates.length < 2 || coordinates.length > ROAD_MATCH_CHUNK_SIZE) return null;
+
+    const coordinateText = coordinates.map(([lat, lng]) => `${lng},${lat}`).join(";");
+    const radiusText = coordinates.map((_, i) => {
+        const value = Number(accuracies[i]);
+        return Number.isFinite(value) ? Math.max(3, Math.min(50, value)).toFixed(1) : "15";
+    }).join(";");
+    const query = new URLSearchParams({ geometries: "geojson", overview: "full", steps: "false", tidy: "true", gaps: "split", radiuses: radiusText });
+    if (timestamps.length === coordinates.length && timestamps.every(Number.isFinite)) query.set("timestamps", timestamps.join(";"));
+
+    const wait = Math.max(0, 1150 - (Date.now() - lastRoadMatchRequestAt));
+    if (wait) await delay(wait);
+    lastRoadMatchRequestAt = Date.now();
+
+    const url = `${ROAD_MATCH_BASE}/match/v1/driving/${coordinateText}?${query}`;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
+    let data;
+    try {
+        const response = await fetch(url, { signal: controller.signal });
+        if (!response.ok) throw new Error(`Road matching returned HTTP ${response.status}`);
+        data = await response.json();
+    } finally {
+        clearTimeout(timeout);
+    }
+
+    if (data.code !== "Ok" || !Array.isArray(data.matchings) || data.matchings.length !== 1) return null;
+    const matching = data.matchings[0];
+    const geometry = matching.geometry?.coordinates;
+    const tracepoints = data.tracepoints;
+    if (!Array.isArray(geometry) || geometry.length < 2) return null;
+    if (!Array.isArray(tracepoints) || tracepoints.length !== coordinates.length || tracepoints.some(point => !point?.location)) return null;
+    if (Number.isFinite(matching.confidence) && matching.confidence < 0.35) return null;
+
+    return { coordinates: geometry.map(([lng, lat]) => [lat, lng]), tracepoints, confidence: matching.confidence };
+}
+
+function liveLineCoordinates() {
+    const tail = routeCoordinates.slice(Math.max(0, liveMatchThroughIndex + 1));
+    return liveMatchedCoordinates.length ? liveMatchedCoordinates.concat(tail) : routeCoordinates.slice();
+}
+
+function redrawLiveRoute() {
+    if (!trackingLine || !trackingOutline) return;
+    const coordinates = liveLineCoordinates();
+    trackingOutline.setLatLngs(coordinates);
+    trackingLine.setLatLngs(coordinates);
+}
+
+function nearestGeometryIndex(geometry, location, expectedIndex) {
+    const target = L.latLng(location[1], location[0]);
+    let bestIndex = -1, bestDistance = Infinity, bestTie = Infinity;
+    for (let i = 0; i < geometry.length; i++) {
+        const distance = target.distanceTo(geometry[i]);
+        const tie = Math.abs(i - expectedIndex);
+        if (distance < bestDistance - 0.5 || (Math.abs(distance - bestDistance) <= 0.5 && tie < bestTie)) {
+            bestDistance = distance;
+            bestTie = tie;
+            bestIndex = i;
+        }
+    }
+    return { index: bestIndex, distance: bestDistance };
+}
+
+function maybeMatchLiveRoute() {
+    if (!recording || liveMatchInFlight) return;
+    const firstIndex = liveMatchThroughIndex >= 0 ? Math.max(0, liveMatchThroughIndex - LIVE_MATCH_OVERLAP) : 0;
+    const safeEndIndex = Math.min(routeCoordinates.length - 3, firstIndex + ROAD_MATCH_CHUNK_SIZE - 1);
+    const newPointCount = liveMatchThroughIndex >= 0 ? safeEndIndex - liveMatchThroughIndex : safeEndIndex + 1;
+    if (safeEndIndex <= liveMatchLastAttemptIndex) return;
+    if (liveMatchThroughIndex < 0 && safeEndIndex + 1 < LIVE_MATCH_MIN_POINTS) return;
+    if (liveMatchThroughIndex >= 0 && newPointCount < LIVE_MATCH_NEW_POINTS) return;
+
+    const endExclusive = safeEndIndex + 1;
+    const chunk = routeCoordinates.slice(firstIndex, endExclusive);
+    if (chunk.length < 2) return;
+    const session = liveMatchSession;
+    const priorThrough = liveMatchThroughIndex;
+    const boundaryOffset = priorThrough >= 0 ? priorThrough - firstIndex : -1;
+    liveMatchLastAttemptIndex = safeEndIndex;
+    liveMatchInFlight = true;
+
+    requestMatchedChunk(chunk, routeAccuracies.slice(firstIndex, endExclusive), routeTimestamps.slice(firstIndex, endExclusive))
+        .then(result => {
+            if (session !== liveMatchSession || !recording || !result) return;
+            let nextMatched = result.coordinates;
+            if (priorThrough >= 0) {
+                const boundary = result.tracepoints[boundaryOffset]?.location;
+                if (!boundary) return;
+                const expected = Math.round((boundaryOffset / Math.max(1, chunk.length - 1)) * (nextMatched.length - 1));
+                const matchAt = nearestGeometryIndex(nextMatched, boundary, expected);
+                if (matchAt.index < 0 || matchAt.distance > 35) return;
+                const oldEnd = liveMatchedCoordinates[liveMatchedCoordinates.length - 1];
+                if (!oldEnd || L.latLng(oldEnd).distanceTo(nextMatched[matchAt.index]) > 35) return;
+                nextMatched = liveMatchedCoordinates.slice(0, -1).concat(nextMatched.slice(matchAt.index));
+            }
+            liveMatchedCoordinates = nextMatched;
+            liveMatchThroughIndex = safeEndIndex;
+            redrawLiveRoute();
+        })
+        .catch(error => console.warn("Live road matching unavailable; keeping the GPS line.", error))
+        .finally(() => {
+            if (session !== liveMatchSession) return;
+            liveMatchInFlight = false;
+            if (recording) maybeMatchLiveRoute();
+        });
+}
+
+async function matchRouteToRoads(coordinates, accuracies = [], timestamps = []) {
+    if (!Array.isArray(coordinates) || coordinates.length < 2) return null;
+    const matched = [];
+    let start = 0;
+    while (start < coordinates.length - 1) {
+        const end = Math.min(start + ROAD_MATCH_CHUNK_SIZE, coordinates.length);
+        const result = await requestMatchedChunk(coordinates.slice(start, end), accuracies.slice(start, end), timestamps.slice(start, end));
+        if (!result) return null;
+        const segment = result.coordinates;
+        if (matched.length) {
+            if (L.latLng(matched[matched.length - 1]).distanceTo(segment[0]) > 40) return null;
+            segment.shift();
+        }
+        matched.push(...segment);
+        if (end >= coordinates.length) break;
+        start = end - 1;
+    }
+    return matched.length >= 2 ? matched : null;
+}
+
+function persistMatchedRoute(routeId, route) {
+    matchRouteToRoads(route.coordinates, route.accuracies || [], route.timestamps || [])
+        .then(matchedCoordinates => {
+            if (!matchedCoordinates || !db) return;
+            route.id = routeId;
+            route.matchedCoordinates = matchedCoordinates;
+            const tx = db.transaction("routes", "readwrite");
+            tx.objectStore("routes").put(route);
+            tx.oncomplete = () => {
+                loadRoutes();
+                if (selectedRoute && selectedRoute.id === routeId) {
+                    selectedRoute = route;
+                    if (currentPage === "detail") {
+                        drawOriginalRoute();
+                        fitSavedRoute();
+                        toast(detailCtx, "Road-matched route ready.", 3000);
+                    }
+                }
+            };
+        })
+        .catch(error => console.warn("Road matching unavailable; keeping the recorded GPS path.", error));
+}
 // 15. START TRACKING
 // ========================================
 
@@ -1725,6 +1907,16 @@ $("startBtn").onclick = function() {
     stopRetracing();
 
     routeCoordinates = [];
+
+    routeTimestamps = [];
+
+    routeAccuracies = [];
+
+    liveMatchedCoordinates = [];
+    liveMatchThroughIndex = -1;
+    liveMatchLastAttemptIndex = -1;
+    liveMatchInFlight = false;
+    liveMatchSession++;
 
     filteredPoint = null;
 
@@ -1873,6 +2065,10 @@ $("saveBtn").onclick = () => {
 
         coordinates: [...routeCoordinates],
 
+        timestamps: [...routeTimestamps],
+
+        accuracies: [...routeAccuracies],
+
         totalPoints: routeCoordinates.length,
 
         createdAt: new Date().toISOString()
@@ -1882,7 +2078,7 @@ $("saveBtn").onclick = () => {
 
     const tx = db.transaction("routes", "readwrite");
 
-    tx.objectStore("routes").add(route);
+    const addRequest = tx.objectStore("routes").add(route);
 
 
     tx.oncomplete = () => {
@@ -1894,6 +2090,8 @@ $("saveBtn").onclick = () => {
         loadRoutes();
 
         alert("Route saved successfully.");
+
+        persistMatchedRoute(addRequest.result, route);
 
     };
 
@@ -1973,6 +2171,10 @@ function openRoute(id) {
 
         drawOriginalRoute();
 
+        if (!selectedRoute.matchedCoordinates) {
+            toast(detailCtx, "Matching saved route to nearby roads…", 4000);
+            persistMatchedRoute(selectedRoute.id, selectedRoute);
+        }
 
         setTimeout(() => {
 
@@ -2015,7 +2217,7 @@ function drawOriginalRoute() {
 
 
     detailOriginalLine = L.polyline(
-        selectedRoute.coordinates,
+        selectedRoute.matchedCoordinates || selectedRoute.coordinates,
         {
 
             color: "#2563eb",
@@ -2066,7 +2268,7 @@ $("retraceBtn").onclick = function() {
     progressIndex = 0;
 
     reverseCoordinates =
-        [...selectedRoute.coordinates].reverse();
+        [...(selectedRoute.matchedCoordinates || selectedRoute.coordinates)].reverse();
 
 
     drawOriginalRoute();
@@ -2289,3 +2491,7 @@ $("backBtn").onclick = () => {
 
 </body>
 </html>
+
+
+
+
