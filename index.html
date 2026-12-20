@@ -377,6 +377,7 @@ input {
 
     <div class="actions">
         <button class="green" id="retraceButton" onclick="startRetracing()">Retrace Route</button>
+        <button class="secondary" id="voiceButton" onclick="toggleVoiceGuidance()" aria-pressed="true">Voice: On</button>
         <button class="secondary" onclick="fitDetailRoute()">Fit Route</button>
     </div>
 
@@ -408,6 +409,19 @@ input {
 ===================================================== */
 
 const MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty";
+const FALLBACK_MAP_STYLE = {
+    version: 8,
+    sources: {
+        osm: {
+            type: "raster",
+            tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+            tileSize: 256,
+            maxzoom: 19,
+            attribution: "© OpenStreetMap contributors"
+        }
+    },
+    layers: [{ id: "osm-raster", type: "raster", source: "osm" }]
+};
 
 const INITIAL_CENTER = [88.3639, 22.5726];
 
@@ -438,6 +452,8 @@ let routeCoordinates = [];
 let filteredPoint = null;
 let marker = null;
 let currentPosition = null;
+let currentPositionUpdatedAt = 0;
+let currentAccuracy = Infinity;
 
 let startTime = null;
 let elapsedBeforePause = 0;
@@ -451,7 +467,13 @@ let buildingsEnabled = false;
 let lastRecordedPoint = null;
 let retraceCoordinates = [];
 let retraceProgress = 0;
+let retraceHasPosition = false;
 let retraceDistance = 0;
+let retraceCumulativeDistances = [];
+let turnInstructions = [];
+let announcedVoiceCues = new Set();
+let voiceEnabled = true;
+let lastVoiceAnnouncementAt = 0;
 let retraceTotalDistance = 0;
 let lastRetraceUpdate = 0;
 
@@ -610,6 +632,46 @@ function addRoute(route) {
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
     });
+}
+
+function updateRoute(route) {
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, "readwrite");
+        const request = tx.objectStore(STORE_NAME).put(route);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+}
+
+function normalizeRouteRecord(route) {
+    if (!route) return false;
+    const source = Array.isArray(route.coordinates)
+        ? route.coordinates
+        : (Array.isArray(route.path) ? route.path : []);
+    const legacyLatLng = route.coordinateOrder === "latlng" || (
+        !route.coordinateOrder &&
+        Array.isArray(route.coordinates) &&
+        Number.isFinite(route.totalPoints) &&
+        !Number.isFinite(route.distance) &&
+        !Number.isFinite(route.duration)
+    );
+    let changed = false;
+    if (legacyLatLng) {
+        route.coordinates = source.map(point => [point[1], point[0]]);
+        changed = true;
+    } else if (!Array.isArray(route.coordinates)) {
+        route.coordinates = source.map(point => [point[0], point[1]]);
+        changed = true;
+    }
+    if (route.coordinateOrder !== "lnglat") {
+        route.coordinateOrder = "lnglat";
+        changed = true;
+    }
+    if (!Number.isFinite(route.distance) && route.coordinates.length > 1) {
+        route.distance = calculateRouteDistance(route.coordinates);
+        changed = true;
+    }
+    return changed;
 }
 
 function removeRoute(id) {
@@ -775,7 +837,8 @@ function updateLine(map, sourceId, coordinates) {
 function initializeTrackMap() {
     if (trackMap) return;
     trackMap = createMap("mapTrack");
-    trackMap.on("load", () => {
+
+    const installLayers = () => {
         trackMapReady = true;
         if (buildingsEnabled) add3DBuildings(trackMap);
         addTrackLayers(trackMap);
@@ -785,16 +848,25 @@ function initializeTrackMap() {
             updatePositionMarker(currentPosition);
         }
         trackMap.resize();
-    });
+    };
+    trackMap.on("style.load", installLayers);
     trackMap.on("dragstart", () => { followUser = false; });
     trackMap.on("error", event => console.warn("Tracking map error:", event.error));
     trackMap.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "bottom-right");
+
+    setTimeout(() => {
+        if (trackMap && !trackMapReady) {
+            console.warn("Tracking map style did not load; trying raster fallback.");
+            trackMap.setStyle(FALLBACK_MAP_STYLE);
+        }
+    }, 10000);
 }
 
 function initializeDetailMap() {
     if (detailMap) return;
     detailMap = createMap("mapDetail");
-    detailMap.on("load", () => {
+
+    const installLayers = () => {
         detailMapReady = true;
         if (buildingsEnabled) add3DBuildings(detailMap);
         addDetailLayers(detailMap);
@@ -802,11 +874,18 @@ function initializeDetailMap() {
         if (retracing) drawRetraceLines();
         if (currentPosition) updatePositionMarker(currentPosition);
         detailMap.resize();
-    });
+    };
+    detailMap.on("style.load", installLayers);
     detailMap.on("dragstart", () => { followUser = false; });
     detailMap.on("error", event => console.warn("Detail map error:", event.error));
-}
 
+    setTimeout(() => {
+        if (detailMap && !detailMapReady) {
+            console.warn("Detail map style did not load; trying raster fallback.");
+            detailMap.setStyle(FALLBACK_MAP_STYLE);
+        }
+    }, 10000);
+}
 
 /* =====================================================
    3D BUILDING CONTROL
@@ -1039,6 +1118,8 @@ function onGPSFix(position) {
     const rawPoint = [longitude, latitude];
 
     currentPosition = rawPoint;
+    currentPositionUpdatedAt = Date.now();
+    currentAccuracy = accuracy;
 
     document.getElementById("trackAccuracy").textContent =
         Math.round(accuracy) + " m";
@@ -1282,6 +1363,7 @@ async function saveRoute() {
     const route = {
         name,
         coordinates: routeCoordinates,
+        coordinateOrder: "lnglat",
         createdAt: new Date().toISOString(),
         distance: calculateRouteDistance(routeCoordinates),
         duration: elapsedBeforePause
@@ -1341,6 +1423,7 @@ function resetTrackingData() {
 
 async function renderRoutes() {
     const routes = await getAllRoutes();
+    routes.forEach(normalizeRouteRecord);
 
     const container = document.getElementById("routeList");
     container.innerHTML = "";
@@ -1473,8 +1556,14 @@ async function openRoute(id) {
     currentRouteId = id;
 
     // Support the earlier coordinates field and legacy path field.
-    currentRoute.coordinates =
-        currentRoute.coordinates || currentRoute.path || [];
+    const routeWasMigrated = normalizeRouteRecord(currentRoute);
+    if (routeWasMigrated) {
+        try {
+            await updateRoute(currentRoute);
+        } catch (error) {
+            console.warn("Could not save route coordinate migration:", error);
+        }
+    }
 
     retracing = false;
     retraceProgress = 0;
@@ -1570,6 +1659,151 @@ async function deleteCurrentRoute() {
    RETRACING
 ===================================================== */
 
+function toggleVoiceGuidance() {
+    if (!("speechSynthesis" in window) || typeof SpeechSynthesisUtterance === "undefined") {
+        toast("Voice guidance is not supported by this browser.");
+        return;
+    }
+    voiceEnabled = !voiceEnabled;
+    const button = document.getElementById("voiceButton");
+    button.textContent = voiceEnabled ? "Voice: On" : "Voice: Off";
+    button.setAttribute("aria-pressed", String(voiceEnabled));
+    if (!voiceEnabled) {
+        window.speechSynthesis.cancel();
+        toast("Voice guidance off");
+    } else {
+        toast("Voice guidance on");
+        if (retracing) speakRetraceInstruction("Voice guidance is on.");
+    }
+}
+
+function speakRetraceInstruction(text) {
+    if (!voiceEnabled || !("speechSynthesis" in window) || typeof SpeechSynthesisUtterance === "undefined") return false;
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = navigator.language || "en-US";
+    utterance.rate = 1;
+    utterance.pitch = 1;
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(utterance);
+    lastVoiceAnnouncementAt = Date.now();
+    return true;
+}
+
+function coordinateAtRetraceDistance(distance) {
+    const coords = retraceCoordinates;
+    const cumulative = retraceCumulativeDistances;
+    if (!coords.length) return null;
+    if (distance <= 0) return coords[0];
+    const total = cumulative[cumulative.length - 1] || 0;
+    if (distance >= total) return coords[coords.length - 1];
+
+    let low = 1;
+    let high = cumulative.length - 1;
+    while (low < high) {
+        const mid = Math.floor((low + high) / 2);
+        if (cumulative[mid] < distance) low = mid + 1;
+        else high = mid;
+    }
+    const index = low;
+    const segmentLength = cumulative[index] - cumulative[index - 1];
+    const fraction = segmentLength > 0
+        ? (distance - cumulative[index - 1]) / segmentLength
+        : 0;
+    return [
+        coords[index - 1][0] + (coords[index][0] - coords[index - 1][0]) * fraction,
+        coords[index - 1][1] + (coords[index][1] - coords[index - 1][1]) * fraction
+    ];
+}
+
+function buildTurnInstructions() {
+    retraceCumulativeDistances = [0];
+    for (let i = 1; i < retraceCoordinates.length; i++) {
+        retraceCumulativeDistances.push(
+            retraceCumulativeDistances[i - 1] +
+            distanceBetween(retraceCoordinates[i - 1], retraceCoordinates[i])
+        );
+    }
+
+    turnInstructions = [];
+    const total = retraceCumulativeDistances[retraceCumulativeDistances.length - 1] || 0;
+    let lastTurnDistance = -Infinity;
+
+    for (let distance = 15; distance < total - 15; distance += 8) {
+        const before = coordinateAtRetraceDistance(distance - 12);
+        const pivot = coordinateAtRetraceDistance(distance);
+        const after = coordinateAtRetraceDistance(distance + 12);
+        if (!before || !pivot || !after) continue;
+
+        const incoming = calculateBearing(before, pivot);
+        const outgoing = calculateBearing(pivot, after);
+        const delta = ((outgoing - incoming + 540) % 360) - 180;
+        const magnitude = Math.abs(delta);
+        if (magnitude < 38 || distance - lastTurnDistance < 25) continue;
+
+        turnInstructions.push({
+            distance,
+            direction: magnitude >= 145 ? "turn around" : (delta > 0 ? "right" : "left")
+        });
+        lastTurnDistance = distance;
+    }
+}
+
+function announceRetraceGuidance() {
+    if (!voiceEnabled || !retracing) return;
+    const now = Date.now();
+    if (now - lastVoiceAnnouncementAt < 2500) return;
+
+    for (let i = 0; i < turnInstructions.length; i++) {
+        const turn = turnInstructions[i];
+        const remaining = turn.distance - retraceDistance;
+        if (remaining < -8) continue;
+
+        let stage = null;
+        let phrase = "";
+        if (remaining <= 8) {
+            stage = "now";
+            phrase = turn.direction === "turn around"
+                ? "Turn around now."
+                : `Turn ${turn.direction} now.`;
+        } else if (remaining <= 30) {
+            stage = "soon";
+            phrase = turn.direction === "turn around"
+                ? "In about " + Math.max(10, Math.round(remaining / 5) * 5) + " meters, turn around."
+                : "In about " + Math.max(10, Math.round(remaining / 5) * 5) + " meters, turn " + turn.direction + ".";
+        } else if (remaining <= 80) {
+            stage = "ahead";
+            phrase = turn.direction === "turn around"
+                ? "In about " + Math.round(remaining / 10) * 10 + " meters, turn around."
+                : "In about " + Math.round(remaining / 10) * 10 + " meters, turn " + turn.direction + ".";
+        }
+
+        if (stage) {
+            const key = i + ":" + stage;
+            if (!announcedVoiceCues.has(key)) {
+                if (speakRetraceInstruction(phrase)) announcedVoiceCues.add(key);
+                return;
+            }
+        }
+    }
+
+    const percentage = percentageAtCurrentProgress();
+    const milestones = [25, 50, 75, 90, 95, 98];
+    const reached = milestones.filter(value => percentage >= value);
+    const pending = reached.filter(value => !announcedVoiceCues.has("progress:" + value));
+    if (pending.length) {
+        const milestone = pending[pending.length - 1];
+        if (speakRetraceInstruction(milestone + " percent of the retrace route completed.")) {
+            reached.forEach(value => announcedVoiceCues.add("progress:" + value));
+        }
+    }
+}
+
+function percentageAtCurrentProgress() {
+    return retraceTotalDistance > 0
+        ? Math.min(100, Math.round(retraceDistance / retraceTotalDistance * 100))
+        : 0;
+}
+
 function drawRetraceLines() {
     if (!detailMapReady || !detailMap || !retracing || retraceCoordinates.length < 2) return;
     const index = Math.max(0, Math.min(retraceCoordinates.length - 1, Math.floor(retraceProgress)));
@@ -1585,9 +1819,13 @@ function startRetracing() {
         return;
     }
 
-    if (!currentPosition) {
-        toast("Waiting for your GPS position.");
+    if (!currentPosition || Date.now() - currentPositionUpdatedAt > 15000) {
+        toast("Waiting for a fresh GPS position before retracing.");
         startWatch();
+        return;
+    }
+    if (currentAccuracy > MAX_ACCURACY) {
+        toast("GPS signal is too weak to start retracing accurately.");
         return;
     }
 
@@ -1597,8 +1835,12 @@ function startRetracing() {
 
     retraceTotalDistance =
         calculateRouteDistance(retraceCoordinates);
+    buildTurnInstructions();
+    announcedVoiceCues = new Set();
+    lastVoiceAnnouncementAt = 0;
 
     retraceProgress = 0;
+    retraceHasPosition = false;
     retraceDistance = 0;
     lastRetraceUpdate = 0;
 
@@ -1614,6 +1856,7 @@ function startRetracing() {
     document.getElementById("retraceStatus").textContent =
         "Retracing started. Follow the green line.";
 
+    speakRetraceInstruction("Retracing started. Follow the recorded route back.");
     toast("Retracing started");
     startWatch();
 }
@@ -1658,13 +1901,14 @@ function findNearestRetracePoint(position) {
 
     const coords = retraceCoordinates;
 
-    // Search the entire route initially. Later, limit the search
-    // to a window near the current progress to prevent jumping.
-    const start = Math.max(0, Math.floor(retraceProgress) - 3);
-    const end = Math.min(
-        coords.length - 2,
-        Math.floor(retraceProgress) + 80
-    );
+    // The first good GPS fix may be anywhere on this saved route.
+    // After that, limit the search window to avoid jumping to another loop.
+    const start = retraceHasPosition
+        ? Math.max(0, Math.floor(retraceProgress) - 3)
+        : 0;
+    const end = retraceHasPosition
+        ? Math.min(coords.length - 2, Math.floor(retraceProgress) + 80)
+        : coords.length - 2;
 
     for (let i = start; i <= end; i++) {
         const result = closestPointOnSegment(
@@ -1731,14 +1975,14 @@ function updateRetracing(position) {
         return;
     }
 
-    // Do not allow sudden backward or large forward jumps.
+    // Lock onto the nearest route point first. Then limit forward jumps
+    // so one noisy fix cannot skip a large part of the return path.
     const candidate = nearest.index + nearest.t;
-
-    if (candidate > retraceProgress) {
-        retraceProgress = Math.min(
-            candidate,
-            retraceProgress + 8
-        );
+    if (!retraceHasPosition) {
+        retraceProgress = candidate;
+        retraceHasPosition = true;
+    } else if (candidate > retraceProgress) {
+        retraceProgress = Math.min(candidate, retraceProgress + 8);
     }
 
     const progressIndex = Math.floor(retraceProgress);
@@ -1791,6 +2035,8 @@ function updateRetracing(position) {
         Math.round(nearest.distance) +
         " m from route";
 
+    announceRetraceGuidance();
+
     if (
         percentage >= 99 &&
         distanceBetween(position, coords[coords.length - 1]) < 25
@@ -1811,6 +2057,13 @@ function stopRetracing(preserveStatus = false) {
     if (!preserveStatus) {
         document.getElementById("retraceStatus").textContent =
             "Retracing stopped.";
+        if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    } else {
+        const completionMessage = announcedVoiceCues.has("progress:98")
+            ? "You have reached your destination."
+            : "98 percent completed. You have reached your destination.";
+        announcedVoiceCues.add("progress:98");
+        speakRetraceInstruction(completionMessage);
     }
 
     updateLine(detailMap, "remaining-route", []);
@@ -1830,6 +2083,14 @@ async function initializeApp() {
     try {
         await openDatabase();
         await renderRoutes();
+
+        const voiceButton = document.getElementById("voiceButton");
+        if (!("speechSynthesis" in window) || typeof SpeechSynthesisUtterance === "undefined") {
+            voiceEnabled = false;
+            voiceButton.textContent = "Voice unavailable";
+            voiceButton.disabled = true;
+            voiceButton.setAttribute("aria-pressed", "false");
+        }
 
         startTimerLoop();
 
