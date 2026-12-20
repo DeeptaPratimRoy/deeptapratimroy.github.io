@@ -449,6 +449,8 @@ let watchId = null;
 let wakeLock = null;
 
 let routeCoordinates = [];
+let recordedDistance = 0;
+let routeRenderTimer = null;
 let filteredPoint = null;
 let marker = null;
 let currentPosition = null;
@@ -483,9 +485,11 @@ let detailMarker = null;
 let followUser = true;
 let lastCameraUpdate = 0;
 let compassListening = false;
+let compassEventName = null;
+let lastFullRetraceSearchAt = 0;
 
-const MAX_ACCURACY = 60;
-const MIN_RECORD_DISTANCE = 3;
+const MAX_ACCURACY = 35;
+const MIN_RECORD_DISTANCE = 1.5;
 
 
 /* =====================================================
@@ -858,6 +862,7 @@ function initializeTrackMap() {
     setTimeout(() => {
         if (trackMap && !trackMapReady) {
             console.warn("Tracking map style did not load; trying raster fallback.");
+            trackMap._pathtraceRasterFallback = true;
             trackMap.setStyle(FALLBACK_MAP_STYLE);
         }
     }, 10000);
@@ -883,6 +888,7 @@ function initializeDetailMap() {
     setTimeout(() => {
         if (detailMap && !detailMapReady) {
             console.warn("Detail map style did not load; trying raster fallback.");
+            detailMap._pathtraceRasterFallback = true;
             detailMap.setStyle(FALLBACK_MAP_STYLE);
         }
     }, 10000);
@@ -893,6 +899,10 @@ function initializeDetailMap() {
 ===================================================== */
 
 function toggle3DBuildings() {
+    if ([trackMap, detailMap].some(map => map && map._pathtraceRasterFallback)) {
+        toast("3D buildings are unavailable on the raster map.");
+        return;
+    }
     buildingsEnabled = !buildingsEnabled;
 
     [trackMap, detailMap].forEach(map => {
@@ -972,17 +982,12 @@ async function enableCompass() {
             }
         }
 
-        window.addEventListener(
-            "deviceorientationabsolute",
-            handleOrientation,
-            true
-        );
-
-        window.addEventListener(
-            "deviceorientation",
-            handleOrientation,
-            true
-        );
+        compassEventName = typeof DeviceOrientationEvent.requestPermission === "function"
+            ? "deviceorientation"
+            : ("ondeviceorientationabsolute" in window
+                ? "deviceorientationabsolute"
+                : "deviceorientation");
+        window.addEventListener(compassEventName, handleOrientation, true);
         compassListening = true;
 
         toast("Compass enabled");
@@ -1008,9 +1013,9 @@ function toggleHeadingMode() {
 function resetNorth() {
     headingMode = false;
     if (compassListening) {
-        window.removeEventListener("deviceorientationabsolute", handleOrientation, true);
-        window.removeEventListener("deviceorientation", handleOrientation, true);
+        window.removeEventListener(compassEventName || "deviceorientation", handleOrientation, true);
         compassListening = false;
+        compassEventName = null;
     }
 
     [trackMap, detailMap].forEach(map => {
@@ -1027,7 +1032,7 @@ function resetNorth() {
 function updateMapCamera(map, position) {
     if (!map || !position || !followUser) return;
     const now = performance.now();
-    if (now - lastCameraUpdate < 650) return;
+    if (now - lastCameraUpdate < 900) return;
     lastCameraUpdate = now;
 
     map.easeTo({
@@ -1035,7 +1040,7 @@ function updateMapCamera(map, position) {
         bearing: headingMode && headingAvailable ? heading : 0,
         pitch: headingMode ? 45 : 0,
         zoom: Math.max(map.getZoom(), 16),
-        duration: 450,
+        duration: 300,
         essential: true
     });
 }
@@ -1059,7 +1064,7 @@ function smoothCoordinate(newPoint) {
         return filteredPoint;
     }
 
-    const factor = distance < 5 ? 0.35 : 0.65;
+    const factor = distance < 5 ? 0.5 : 0.68;
 
     const result = [
         filteredPoint[0] + (newPoint[0] - filteredPoint[0]) * factor,
@@ -1114,8 +1119,6 @@ function updateGPSMessage(message) {
 function onGPSFix(position) {
     const rawPoint = [position.coords.longitude, position.coords.latitude];
     const accuracy = position.coords.accuracy;
-    currentPosition = rawPoint;
-    currentPositionUpdatedAt = Date.now();
     currentAccuracy = accuracy;
 
     document.getElementById("trackAccuracy").textContent = Math.round(accuracy) + " m";
@@ -1125,18 +1128,15 @@ function onGPSFix(position) {
             "Weak GPS signal (" + Math.round(accuracy) +
             " m). Move to an open area for better accuracy."
         );
-        const displayPosition = retracing && currentPage === "detail"
-            ? getRetraceDisplayPosition(rawPoint)
-            : rawPoint;
-        updatePositionMarker(displayPosition);
-        if (retracing && currentPage === "detail") {
-            updateMapCamera(detailMap, displayPosition);
-        }
+        // Keep the last trusted position. Weak fixes should not pull the
+        // marker off the recorded route or advance retrace progress.
         return;
     }
 
     updateGPSMessage("GPS connected. Accuracy: " + Math.round(accuracy) + " m");
     const point = smoothCoordinate(rawPoint);
+    currentPosition = point.slice();
+    currentPositionUpdatedAt = Date.now();
 
     if (
         typeof position.coords.heading === "number" &&
@@ -1240,6 +1240,11 @@ function recordPoint(point) {
 
     const stored = [point[0], point[1]];
 
+    const previousRecorded = lastRecordedPoint
+        ? lastRecordedPoint.point
+        : routeCoordinates[routeCoordinates.length - 1];
+    if (previousRecorded) recordedDistance += distanceBetween(previousRecorded, stored);
+
     routeCoordinates.push(stored);
 
     lastRecordedPoint = {
@@ -1247,21 +1252,43 @@ function recordPoint(point) {
         time: Date.now()
     };
 
-    updateLine(trackMap, "recorded-route", routeCoordinates);
-
-    const total = calculateRouteDistance(routeCoordinates);
     document.getElementById("trackDistance").textContent =
-        formatDistance(total);
+        formatDistance(recordedDistance);
+    scheduleRecordedRouteRender();
+}
+
+function scheduleRecordedRouteRender() {
+    if (routeRenderTimer) return;
+    routeRenderTimer = setTimeout(() => {
+        routeRenderTimer = null;
+        updateLine(trackMap, "recorded-route", routeCoordinates);
+    }, 250);
+}
+
+function flushRecordedRouteRender() {
+    if (routeRenderTimer) clearTimeout(routeRenderTimer);
+    routeRenderTimer = null;
+    updateLine(trackMap, "recorded-route", routeCoordinates);
 }
 
 function startRecording() {
-    if (routeCoordinates.length === 0 && currentPosition) {
-        routeCoordinates.push(currentPosition);
+    if (!currentPosition || Date.now() - currentPositionUpdatedAt > 15000) {
+        toast("Waiting for a fresh GPS position first.");
+        startWatch();
+        return;
+    }
+    if (currentAccuracy > MAX_ACCURACY) {
+        toast("GPS signal is too weak to start recording accurately.");
+        return;
     }
 
-    if (!currentPosition) {
-        toast("Waiting for a valid GPS position first.");
-        return;
+    if (routeCoordinates.length === 0) {
+        const startPoint = filteredPoint
+            ? filteredPoint.slice()
+            : currentPosition.slice();
+        routeCoordinates.push(startPoint);
+        recordedDistance = 0;
+        updateLine(trackMap, "recorded-route", routeCoordinates);
     }
 
     recording = true;
@@ -1308,6 +1335,7 @@ function finishRecording() {
 
     recording = false;
     paused = false;
+    flushRecordedRouteRender();
 
     document.getElementById("recordButton").disabled = false;
     document.getElementById("pauseButton").disabled = true;
@@ -1362,7 +1390,7 @@ async function saveRoute() {
         coordinates: routeCoordinates,
         coordinateOrder: "lnglat",
         createdAt: new Date().toISOString(),
-        distance: calculateRouteDistance(routeCoordinates),
+        distance: recordedDistance,
         duration: elapsedBeforePause
     };
 
@@ -1397,6 +1425,9 @@ function discardRoute() {
 
 function resetTrackingData() {
     routeCoordinates = [];
+    recordedDistance = 0;
+    if (routeRenderTimer) clearTimeout(routeRenderTimer);
+    routeRenderTimer = null;
     filteredPoint = null;
     lastRecordedPoint = null;
 
@@ -1815,6 +1846,14 @@ function startRetracing() {
         toast("This route cannot be retraced.");
         return;
     }
+    const savedDistance = calculateRouteDistance(currentRoute.coordinates);
+    if (savedDistance < 15) {
+        document.getElementById("retraceStatus").textContent =
+            "This route is only " + formatDistance(savedDistance) +
+            ". Record a longer route for retracing.";
+        toast("The saved route is too short to retrace reliably.");
+        return;
+    }
 
     if (!currentPosition || Date.now() - currentPositionUpdatedAt > 15000) {
         toast("Waiting for a fresh GPS position before retracing.");
@@ -1935,35 +1974,36 @@ function findNearestRetracePoint(position, searchEntireRoute = false) {
 }
 
 function getDistanceAtProgress(index, t) {
-    let distance = 0;
+    const cumulative = retraceCumulativeDistances;
+    if (!cumulative.length) return 0;
+    const safeIndex = Math.max(0, Math.min(cumulative.length - 1, index));
+    if (safeIndex >= cumulative.length - 1) return cumulative[cumulative.length - 1];
+    const segmentLength = cumulative[safeIndex + 1] - cumulative[safeIndex];
+    return cumulative[safeIndex] + segmentLength * Math.max(0, Math.min(1, t));
+}
 
-    for (let i = 1; i <= index; i++) {
-        distance += distanceBetween(
-            retraceCoordinates[i-1],
-            retraceCoordinates[i]
-        );
+function findRetraceCandidate(position) {
+    let nearest = findNearestRetracePoint(position);
+    if (!nearest || nearest.distance <= getRetraceSnapLimit() || !retraceHasPosition) return nearest;
+    const now = Date.now();
+    if (now - lastFullRetraceSearchAt >= 2500) {
+        lastFullRetraceSearchAt = now;
+        const routeWideNearest = findNearestRetracePoint(position, true);
+        if (routeWideNearest && routeWideNearest.distance < nearest.distance) nearest = routeWideNearest;
     }
+    return nearest;
+}
 
-    if (index < retraceCoordinates.length - 1) {
-        distance += distanceBetween(
-            retraceCoordinates[index],
-            retraceCoordinates[index+1]
-        ) * t;
-    }
-
-    return distance;
+function getRetraceSnapLimit() {
+    const accuracy = Number.isFinite(currentAccuracy) ? currentAccuracy : MAX_ACCURACY;
+    return Math.max(8, Math.min(30, accuracy + 5));
 }
 
 function getRetraceDisplayPosition(position) {
     if (!retraceCoordinates.length) return position;
-    let nearest = findNearestRetracePoint(position);
-    if (nearest && nearest.distance > MAX_ACCURACY && retraceHasPosition) {
-        const routeWideNearest = findNearestRetracePoint(position, true);
-        if (routeWideNearest && routeWideNearest.distance < nearest.distance) {
-            nearest = routeWideNearest;
-        }
-    }
-    if (nearest && nearest.distance <= MAX_ACCURACY) {
+    const snapLimit = getRetraceSnapLimit();
+    const nearest = findRetraceCandidate(position);
+    if (nearest && nearest.distance <= snapLimit) {
         lastRetraceDisplayPosition = nearest.point.slice();
         return lastRetraceDisplayPosition;
     }
@@ -1972,23 +2012,17 @@ function getRetraceDisplayPosition(position) {
 
 function updateRetracing(position) {
     const now = Date.now();
+    const snapLimit = getRetraceSnapLimit();
     if (now - lastRetraceUpdate < 300) {
         return lastRetraceDisplayPosition || position;
     }
     lastRetraceUpdate = now;
 
-    let nearest = findNearestRetracePoint(position);
+    let nearest = findRetraceCandidate(position);
     if (!nearest) return position;
 
-    if (nearest.distance > MAX_ACCURACY && retraceHasPosition) {
-        const routeWideNearest = findNearestRetracePoint(position, true);
-        if (routeWideNearest && routeWideNearest.distance < nearest.distance) {
-            nearest = routeWideNearest;
-        }
-    }
-
     const coords = retraceCoordinates;
-    if (nearest.distance > MAX_ACCURACY) {
+    if (nearest.distance > snapLimit) {
         document.getElementById("retraceStatus").textContent =
             "You are off route by " + Math.round(nearest.distance) +
             " m. Move towards the green line.";
