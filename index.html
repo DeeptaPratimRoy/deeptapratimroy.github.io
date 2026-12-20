@@ -463,6 +463,8 @@ let timerInterval = null;
 
 let heading = 0;
 let headingAvailable = false;
+let travelHeading = null;
+let travelHeadingAt = 0;
 let headingMode = true;
 let buildingsEnabled = false;
 
@@ -481,6 +483,7 @@ let lastRetraceUpdate = 0;
 let lastRetraceDisplayPosition = null;
 
 let currentMarkerElement = null;
+let currentMarkerDirectionElements = [];
 let detailMarker = null;
 let followUser = true;
 let lastCameraUpdate = 0;
@@ -856,6 +859,7 @@ function initializeTrackMap() {
     };
     trackMap.on("style.load", installLayers);
     trackMap.on("dragstart", () => { followUser = false; });
+    trackMap.on("rotate", updateMarkerDirection);
     trackMap.on("error", event => console.warn("Tracking map error:", event.error));
     trackMap.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "bottom-right");
 
@@ -883,6 +887,7 @@ function initializeDetailMap() {
     };
     detailMap.on("style.load", installLayers);
     detailMap.on("dragstart", () => { followUser = false; });
+    detailMap.on("rotate", updateMarkerDirection);
     detailMap.on("error", event => console.warn("Detail map error:", event.error));
 
     setTimeout(() => {
@@ -962,6 +967,7 @@ function handleOrientation(event) {
     headingAvailable = true;
 
     updateCompassDisplay();
+    updateMarkerDirection();
 }
 
 async function enableCompass() {
@@ -990,6 +996,12 @@ async function enableCompass() {
         window.addEventListener(compassEventName, handleOrientation, true);
         compassListening = true;
 
+        headingMode = true;
+        [trackMap, detailMap].forEach(map => {
+            if (map && map.isStyleLoaded()) {
+                map.easeTo({ bearing: headingAvailable ? heading : map.getBearing(), duration: 250 });
+            }
+        });
         toast("Compass enabled");
     } catch (error) {
         console.error(error);
@@ -1045,6 +1057,15 @@ function updateMapCamera(map, position) {
     });
 }
 
+function updateMarkerDirection() {
+    const useRecentCourse = travelHeading !== null && Date.now() - travelHeadingAt < 12000;
+    const direction = useRecentCourse ? travelHeading : (headingAvailable ? heading : null);
+    currentMarkerDirectionElements.forEach(({ element, map }) => {
+        const relativeBearing = direction === null ? null : direction - (map ? map.getBearing() : 0);
+        element.style.transform = relativeBearing === null ? "" : `rotate(${relativeBearing}deg)`;
+    });
+}
+
 
 /* =====================================================
    GPS TRACKING
@@ -1075,17 +1096,46 @@ function smoothCoordinate(newPoint) {
     return result;
 }
 
-function createPositionMarker() {
+function createPositionMarker(map) {
     const element = document.createElement("div");
+    element.style.width = "34px";
+    element.style.height = "42px";
+    element.style.position = "relative";
+    element.style.filter = "drop-shadow(0 1px 2px #17203388)";
 
-    element.style.width = "23px";
-    element.style.height = "23px";
-    element.style.borderRadius = "50%";
-    element.style.background = "#2786ff";
-    element.style.border = "4px solid white";
-    element.style.boxShadow = "0 0 0 7px #2786ff44";
+    const directionElement = document.createElement("div");
+    directionElement.style.position = "absolute";
+    directionElement.style.inset = "0";
+    directionElement.style.transformOrigin = "50% 50%";
+    directionElement.style.transition = "transform 180ms linear";
+    element.appendChild(directionElement);
+
+    const arrow = document.createElement("div");
+    arrow.style.position = "absolute";
+    arrow.style.left = "7px";
+    arrow.style.top = "1px";
+    arrow.style.width = "0";
+    arrow.style.height = "0";
+    arrow.style.borderLeft = "10px solid transparent";
+    arrow.style.borderRight = "10px solid transparent";
+    arrow.style.borderBottom = "24px solid #1675ed";
+    directionElement.appendChild(arrow);
+
+    const dot = document.createElement("div");
+    dot.style.position = "absolute";
+    dot.style.left = "8px";
+    dot.style.bottom = "1px";
+    dot.style.width = "18px";
+    dot.style.height = "18px";
+    dot.style.boxSizing = "border-box";
+    dot.style.borderRadius = "50%";
+    dot.style.background = "#2786ff";
+    dot.style.border = "3px solid white";
+    dot.style.boxShadow = "0 0 0 4px #2786ff44";
+    directionElement.appendChild(dot);
 
     currentMarkerElement = element;
+    currentMarkerDirectionElements.push({ element: directionElement, map });
 
     return new maplibregl.Marker({
         element,
@@ -1096,7 +1146,7 @@ function createPositionMarker() {
 function updatePositionMarker(position) {
     if (trackMapReady && trackMap) {
         if (!marker) {
-            marker = createPositionMarker().setLngLat(position).addTo(trackMap);
+            marker = createPositionMarker(trackMap).setLngLat(position).addTo(trackMap);
         } else {
             marker.setLngLat(position);
         }
@@ -1104,11 +1154,12 @@ function updatePositionMarker(position) {
 
     if (detailMapReady && detailMap && currentPage === "detail") {
         if (!detailMarker) {
-            detailMarker = createPositionMarker().setLngLat(position).addTo(detailMap);
+            detailMarker = createPositionMarker(detailMap).setLngLat(position).addTo(detailMap);
         } else {
             detailMarker.setLngLat(position);
         }
     }
+    updateMarkerDirection();
 }
 
 
@@ -1140,11 +1191,15 @@ function onGPSFix(position) {
 
     if (
         typeof position.coords.heading === "number" &&
-        position.coords.speed > 1.5 &&
-        !headingAvailable
+        Number.isFinite(position.coords.heading) &&
+        position.coords.heading >= 0 &&
+        position.coords.speed > 0.8
     ) {
-        heading = normalizeAngle(position.coords.heading);
+        travelHeading = normalizeAngle(position.coords.heading);
+        travelHeadingAt = Date.now();
+        if (!headingAvailable) heading = travelHeading;
         updateCompassDisplay();
+        updateMarkerDirection();
     }
 
     let displayPosition = point;
