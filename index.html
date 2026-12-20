@@ -950,16 +950,16 @@ function handleOrientation(event) {
         value = event.webkitCompassHeading;
     }
     // Android browsers supporting absolute orientation
-    else if (event.absolute && typeof event.alpha === "number") {
+    else if (typeof event.alpha === "number" && (event.absolute || event.type === "deviceorientationabsolute")) {
         value = 360 - event.alpha;
     }
 
     if (value === null || !Number.isFinite(value)) return;
 
     // Adjust for screen rotation.
-    const screenAngle =
-        (screen.orientation && screen.orientation.angle) ||
-        window.orientation || 0;
+    const screenAngle = Number.isFinite(screen.orientation?.angle)
+        ? screen.orientation.angle
+        : (Number(window.orientation) || 0);
 
     value = normalizeAngle(value + screenAngle);
 
@@ -968,6 +968,13 @@ function handleOrientation(event) {
 
     updateCompassDisplay();
     updateMarkerDirection();
+    if (headingMode) {
+        [trackMap, detailMap].forEach(map => {
+            if (map && map.isStyleLoaded()) {
+                map.rotateTo(heading, { duration: 120, easing: t => t });
+            }
+        });
+    }
 }
 
 async function enableCompass() {
@@ -988,12 +995,11 @@ async function enableCompass() {
             }
         }
 
-        compassEventName = typeof DeviceOrientationEvent.requestPermission === "function"
-            ? "deviceorientation"
-            : ("ondeviceorientationabsolute" in window
-                ? "deviceorientationabsolute"
-                : "deviceorientation");
-        window.addEventListener(compassEventName, handleOrientation, true);
+        const eventNames = typeof DeviceOrientationEvent.requestPermission === "function"
+            ? ["deviceorientation"]
+            : ["deviceorientationabsolute", "deviceorientation"];
+        compassEventName = eventNames[0];
+        eventNames.forEach(name => window.addEventListener(name, handleOrientation, true));
         compassListening = true;
 
         headingMode = true;
@@ -1025,7 +1031,9 @@ function toggleHeadingMode() {
 function resetNorth() {
     headingMode = false;
     if (compassListening) {
-        window.removeEventListener(compassEventName || "deviceorientation", handleOrientation, true);
+        ["deviceorientationabsolute", "deviceorientation"].forEach(name =>
+            window.removeEventListener(name, handleOrientation, true)
+        );
         compassListening = false;
         compassEventName = null;
     }
@@ -1058,8 +1066,9 @@ function updateMapCamera(map, position) {
 }
 
 function updateMarkerDirection() {
-    const useRecentCourse = travelHeading !== null && Date.now() - travelHeadingAt < 12000;
-    const direction = useRecentCourse ? travelHeading : (headingAvailable ? heading : null);
+    // The arrow and compass dial share the same north-referenced heading.
+    // GPS course is only a fallback until a compass sensor reading arrives.
+    const direction = headingAvailable ? heading : travelHeading;
     currentMarkerDirectionElements.forEach(({ element, map }) => {
         const relativeBearing = direction === null ? null : direction - (map ? map.getBearing() : 0);
         element.style.transform = relativeBearing === null ? "" : `rotate(${relativeBearing}deg)`;
