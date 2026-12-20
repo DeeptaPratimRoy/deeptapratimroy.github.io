@@ -377,7 +377,6 @@ input {
 
     <div class="actions">
         <button class="green" id="retraceButton" onclick="startRetracing()">Retrace Route</button>
-        <button class="secondary" id="voiceButton" onclick="toggleVoiceGuidance()" aria-pressed="true">Voice: On</button>
         <button class="secondary" onclick="fitDetailRoute()">Fit Route</button>
     </div>
 
@@ -409,19 +408,6 @@ input {
 ===================================================== */
 
 const MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty";
-const FALLBACK_MAP_STYLE = {
-    version: 8,
-    sources: {
-        osm: {
-            type: "raster",
-            tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
-            tileSize: 256,
-            maxzoom: 19,
-            attribution: "© OpenStreetMap contributors"
-        }
-    },
-    layers: [{ id: "osm-raster", type: "raster", source: "osm" }]
-};
 
 const INITIAL_CENTER = [88.3639, 22.5726];
 
@@ -449,13 +435,9 @@ let watchId = null;
 let wakeLock = null;
 
 let routeCoordinates = [];
-let recordedDistance = 0;
-let routeRenderTimer = null;
 let filteredPoint = null;
 let marker = null;
 let currentPosition = null;
-let currentPositionUpdatedAt = 0;
-let currentAccuracy = Infinity;
 
 let startTime = null;
 let elapsedBeforePause = 0;
@@ -463,36 +445,24 @@ let timerInterval = null;
 
 let heading = 0;
 let headingAvailable = false;
-let travelHeading = null;
-let travelHeadingAt = 0;
 let headingMode = true;
 let buildingsEnabled = false;
 
 let lastRecordedPoint = null;
 let retraceCoordinates = [];
 let retraceProgress = 0;
-let retraceHasPosition = false;
 let retraceDistance = 0;
-let retraceCumulativeDistances = [];
-let turnInstructions = [];
-let announcedVoiceCues = new Set();
-let voiceEnabled = true;
-let lastVoiceAnnouncementAt = 0;
 let retraceTotalDistance = 0;
 let lastRetraceUpdate = 0;
-let lastRetraceDisplayPosition = null;
 
 let currentMarkerElement = null;
-let currentMarkerDirectionElements = [];
 let detailMarker = null;
 let followUser = true;
 let lastCameraUpdate = 0;
 let compassListening = false;
-let compassEventName = null;
-let lastFullRetraceSearchAt = 0;
 
-const MAX_ACCURACY = 35;
-const MIN_RECORD_DISTANCE = 1.5;
+const MAX_ACCURACY = 60;
+const MIN_RECORD_DISTANCE = 3;
 
 
 /* =====================================================
@@ -640,46 +610,6 @@ function addRoute(route) {
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
     });
-}
-
-function updateRoute(route) {
-    return new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, "readwrite");
-        const request = tx.objectStore(STORE_NAME).put(route);
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-    });
-}
-
-function normalizeRouteRecord(route) {
-    if (!route) return false;
-    const source = Array.isArray(route.coordinates)
-        ? route.coordinates
-        : (Array.isArray(route.path) ? route.path : []);
-    const legacyLatLng = route.coordinateOrder === "latlng" || (
-        !route.coordinateOrder &&
-        Array.isArray(route.coordinates) &&
-        Number.isFinite(route.totalPoints) &&
-        !Number.isFinite(route.distance) &&
-        !Number.isFinite(route.duration)
-    );
-    let changed = false;
-    if (legacyLatLng) {
-        route.coordinates = source.map(point => [point[1], point[0]]);
-        changed = true;
-    } else if (!Array.isArray(route.coordinates)) {
-        route.coordinates = source.map(point => [point[0], point[1]]);
-        changed = true;
-    }
-    if (route.coordinateOrder !== "lnglat") {
-        route.coordinateOrder = "lnglat";
-        changed = true;
-    }
-    if (!Number.isFinite(route.distance) && route.coordinates.length > 1) {
-        route.distance = calculateRouteDistance(route.coordinates);
-        changed = true;
-    }
-    return changed;
 }
 
 function removeRoute(id) {
@@ -845,8 +775,7 @@ function updateLine(map, sourceId, coordinates) {
 function initializeTrackMap() {
     if (trackMap) return;
     trackMap = createMap("mapTrack");
-
-    const installLayers = () => {
+    trackMap.on("load", () => {
         trackMapReady = true;
         if (buildingsEnabled) add3DBuildings(trackMap);
         addTrackLayers(trackMap);
@@ -856,27 +785,16 @@ function initializeTrackMap() {
             updatePositionMarker(currentPosition);
         }
         trackMap.resize();
-    };
-    trackMap.on("style.load", installLayers);
+    });
     trackMap.on("dragstart", () => { followUser = false; });
-    trackMap.on("rotate", updateMarkerDirection);
     trackMap.on("error", event => console.warn("Tracking map error:", event.error));
     trackMap.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "bottom-right");
-
-    setTimeout(() => {
-        if (trackMap && !trackMapReady) {
-            console.warn("Tracking map style did not load; trying raster fallback.");
-            trackMap._pathtraceRasterFallback = true;
-            trackMap.setStyle(FALLBACK_MAP_STYLE);
-        }
-    }, 10000);
 }
 
 function initializeDetailMap() {
     if (detailMap) return;
     detailMap = createMap("mapDetail");
-
-    const installLayers = () => {
+    detailMap.on("load", () => {
         detailMapReady = true;
         if (buildingsEnabled) add3DBuildings(detailMap);
         addDetailLayers(detailMap);
@@ -884,30 +802,17 @@ function initializeDetailMap() {
         if (retracing) drawRetraceLines();
         if (currentPosition) updatePositionMarker(currentPosition);
         detailMap.resize();
-    };
-    detailMap.on("style.load", installLayers);
+    });
     detailMap.on("dragstart", () => { followUser = false; });
-    detailMap.on("rotate", updateMarkerDirection);
     detailMap.on("error", event => console.warn("Detail map error:", event.error));
-
-    setTimeout(() => {
-        if (detailMap && !detailMapReady) {
-            console.warn("Detail map style did not load; trying raster fallback.");
-            detailMap._pathtraceRasterFallback = true;
-            detailMap.setStyle(FALLBACK_MAP_STYLE);
-        }
-    }, 10000);
 }
+
 
 /* =====================================================
    3D BUILDING CONTROL
 ===================================================== */
 
 function toggle3DBuildings() {
-    if ([trackMap, detailMap].some(map => map && map._pathtraceRasterFallback)) {
-        toast("3D buildings are unavailable on the raster map.");
-        return;
-    }
     buildingsEnabled = !buildingsEnabled;
 
     [trackMap, detailMap].forEach(map => {
@@ -950,16 +855,16 @@ function handleOrientation(event) {
         value = event.webkitCompassHeading;
     }
     // Android browsers supporting absolute orientation
-    else if (typeof event.alpha === "number" && (event.absolute || event.type === "deviceorientationabsolute")) {
+    else if (event.absolute && typeof event.alpha === "number") {
         value = 360 - event.alpha;
     }
 
     if (value === null || !Number.isFinite(value)) return;
 
     // Adjust for screen rotation.
-    const screenAngle = Number.isFinite(screen.orientation?.angle)
-        ? screen.orientation.angle
-        : (Number(window.orientation) || 0);
+    const screenAngle =
+        (screen.orientation && screen.orientation.angle) ||
+        window.orientation || 0;
 
     value = normalizeAngle(value + screenAngle);
 
@@ -967,14 +872,6 @@ function handleOrientation(event) {
     headingAvailable = true;
 
     updateCompassDisplay();
-    updateMarkerDirection();
-    if (headingMode) {
-        [trackMap, detailMap].forEach(map => {
-            if (map && map.isStyleLoaded()) {
-                map.rotateTo(heading, { duration: 120, easing: t => t });
-            }
-        });
-    }
 }
 
 async function enableCompass() {
@@ -995,19 +892,19 @@ async function enableCompass() {
             }
         }
 
-        const eventNames = typeof DeviceOrientationEvent.requestPermission === "function"
-            ? ["deviceorientation"]
-            : ["deviceorientationabsolute", "deviceorientation"];
-        compassEventName = eventNames[0];
-        eventNames.forEach(name => window.addEventListener(name, handleOrientation, true));
+        window.addEventListener(
+            "deviceorientationabsolute",
+            handleOrientation,
+            true
+        );
+
+        window.addEventListener(
+            "deviceorientation",
+            handleOrientation,
+            true
+        );
         compassListening = true;
 
-        headingMode = true;
-        [trackMap, detailMap].forEach(map => {
-            if (map && map.isStyleLoaded()) {
-                map.easeTo({ bearing: headingAvailable ? heading : map.getBearing(), duration: 250 });
-            }
-        });
         toast("Compass enabled");
     } catch (error) {
         console.error(error);
@@ -1031,11 +928,9 @@ function toggleHeadingMode() {
 function resetNorth() {
     headingMode = false;
     if (compassListening) {
-        ["deviceorientationabsolute", "deviceorientation"].forEach(name =>
-            window.removeEventListener(name, handleOrientation, true)
-        );
+        window.removeEventListener("deviceorientationabsolute", handleOrientation, true);
+        window.removeEventListener("deviceorientation", handleOrientation, true);
         compassListening = false;
-        compassEventName = null;
     }
 
     [trackMap, detailMap].forEach(map => {
@@ -1052,7 +947,7 @@ function resetNorth() {
 function updateMapCamera(map, position) {
     if (!map || !position || !followUser) return;
     const now = performance.now();
-    if (now - lastCameraUpdate < 900) return;
+    if (now - lastCameraUpdate < 650) return;
     lastCameraUpdate = now;
 
     map.easeTo({
@@ -1060,18 +955,8 @@ function updateMapCamera(map, position) {
         bearing: headingMode && headingAvailable ? heading : 0,
         pitch: headingMode ? 45 : 0,
         zoom: Math.max(map.getZoom(), 16),
-        duration: 300,
+        duration: 450,
         essential: true
-    });
-}
-
-function updateMarkerDirection() {
-    // The arrow and compass dial share the same north-referenced heading.
-    // GPS course is only a fallback until a compass sensor reading arrives.
-    const direction = headingAvailable ? heading : travelHeading;
-    currentMarkerDirectionElements.forEach(({ element, map }) => {
-        const relativeBearing = direction === null ? null : direction - (map ? map.getBearing() : 0);
-        element.style.transform = relativeBearing === null ? "" : `rotate(${relativeBearing}deg)`;
     });
 }
 
@@ -1094,7 +979,7 @@ function smoothCoordinate(newPoint) {
         return filteredPoint;
     }
 
-    const factor = distance < 5 ? 0.5 : 0.68;
+    const factor = distance < 5 ? 0.35 : 0.65;
 
     const result = [
         filteredPoint[0] + (newPoint[0] - filteredPoint[0]) * factor,
@@ -1105,46 +990,17 @@ function smoothCoordinate(newPoint) {
     return result;
 }
 
-function createPositionMarker(map) {
+function createPositionMarker() {
     const element = document.createElement("div");
-    element.style.width = "34px";
-    element.style.height = "42px";
-    element.style.position = "relative";
-    element.style.filter = "drop-shadow(0 1px 2px #17203388)";
 
-    const directionElement = document.createElement("div");
-    directionElement.style.position = "absolute";
-    directionElement.style.inset = "0";
-    directionElement.style.transformOrigin = "50% 50%";
-    directionElement.style.transition = "transform 180ms linear";
-    element.appendChild(directionElement);
-
-    const arrow = document.createElement("div");
-    arrow.style.position = "absolute";
-    arrow.style.left = "7px";
-    arrow.style.top = "1px";
-    arrow.style.width = "0";
-    arrow.style.height = "0";
-    arrow.style.borderLeft = "10px solid transparent";
-    arrow.style.borderRight = "10px solid transparent";
-    arrow.style.borderBottom = "24px solid #1675ed";
-    directionElement.appendChild(arrow);
-
-    const dot = document.createElement("div");
-    dot.style.position = "absolute";
-    dot.style.left = "8px";
-    dot.style.bottom = "1px";
-    dot.style.width = "18px";
-    dot.style.height = "18px";
-    dot.style.boxSizing = "border-box";
-    dot.style.borderRadius = "50%";
-    dot.style.background = "#2786ff";
-    dot.style.border = "3px solid white";
-    dot.style.boxShadow = "0 0 0 4px #2786ff44";
-    directionElement.appendChild(dot);
+    element.style.width = "23px";
+    element.style.height = "23px";
+    element.style.borderRadius = "50%";
+    element.style.background = "#2786ff";
+    element.style.border = "4px solid white";
+    element.style.boxShadow = "0 0 0 7px #2786ff44";
 
     currentMarkerElement = element;
-    currentMarkerDirectionElements.push({ element: directionElement, map });
 
     return new maplibregl.Marker({
         element,
@@ -1155,7 +1011,7 @@ function createPositionMarker(map) {
 function updatePositionMarker(position) {
     if (trackMapReady && trackMap) {
         if (!marker) {
-            marker = createPositionMarker(trackMap).setLngLat(position).addTo(trackMap);
+            marker = createPositionMarker().setLngLat(position).addTo(trackMap);
         } else {
             marker.setLngLat(position);
         }
@@ -1163,12 +1019,11 @@ function updatePositionMarker(position) {
 
     if (detailMapReady && detailMap && currentPage === "detail") {
         if (!detailMarker) {
-            detailMarker = createPositionMarker(detailMap).setLngLat(position).addTo(detailMap);
+            detailMarker = createPositionMarker().setLngLat(position).addTo(detailMap);
         } else {
             detailMarker.setLngLat(position);
         }
     }
-    updateMarkerDirection();
 }
 
 
@@ -1177,52 +1032,55 @@ function updateGPSMessage(message) {
 }
 
 function onGPSFix(position) {
-    const rawPoint = [position.coords.longitude, position.coords.latitude];
+    const longitude = position.coords.longitude;
+    const latitude = position.coords.latitude;
     const accuracy = position.coords.accuracy;
-    currentAccuracy = accuracy;
 
-    document.getElementById("trackAccuracy").textContent = Math.round(accuracy) + " m";
+    const rawPoint = [longitude, latitude];
+
+    currentPosition = rawPoint;
+
+    document.getElementById("trackAccuracy").textContent =
+        Math.round(accuracy) + " m";
 
     if (accuracy > MAX_ACCURACY) {
         updateGPSMessage(
             "Weak GPS signal (" + Math.round(accuracy) +
             " m). Move to an open area for better accuracy."
         );
-        // Keep the last trusted position. Weak fixes should not pull the
-        // marker off the recorded route or advance retrace progress.
+        updatePositionMarker(rawPoint);
         return;
     }
 
-    updateGPSMessage("GPS connected. Accuracy: " + Math.round(accuracy) + " m");
-    const point = smoothCoordinate(rawPoint);
-    currentPosition = point.slice();
-    currentPositionUpdatedAt = Date.now();
+    updateGPSMessage(
+        "GPS connected. Accuracy: " + Math.round(accuracy) + " m"
+    );
 
+    let point = smoothCoordinate(rawPoint);
+
+    // Use GPS course as a heading fallback when moving.
     if (
         typeof position.coords.heading === "number" &&
-        Number.isFinite(position.coords.heading) &&
-        position.coords.heading >= 0 &&
-        position.coords.speed > 0.8
+        position.coords.speed > 1.5 &&
+        !headingAvailable
     ) {
-        travelHeading = normalizeAngle(position.coords.heading);
-        travelHeadingAt = Date.now();
-        if (!headingAvailable) heading = travelHeading;
+        heading = normalizeAngle(position.coords.heading);
         updateCompassDisplay();
-        updateMarkerDirection();
     }
 
-    let displayPosition = point;
-    if (retracing && currentPage === "detail") {
-        displayPosition = updateRetracing(point) || point;
-        updateMapCamera(detailMap, displayPosition);
-    } else if (currentPage === "tracking" && tracking) {
+    updatePositionMarker(point);
+
+    if (currentPage === "tracking" && tracking) {
         updateMapCamera(trackMap, point);
     }
 
-    updatePositionMarker(displayPosition);
-
     if (recording && !paused) {
         recordPoint(point);
+    }
+
+    if (retracing && currentPage === "detail") {
+        updateRetracing(point);
+        updateMapCamera(detailMap, point);
     }
 }
 
@@ -1304,11 +1162,6 @@ function recordPoint(point) {
 
     const stored = [point[0], point[1]];
 
-    const previousRecorded = lastRecordedPoint
-        ? lastRecordedPoint.point
-        : routeCoordinates[routeCoordinates.length - 1];
-    if (previousRecorded) recordedDistance += distanceBetween(previousRecorded, stored);
-
     routeCoordinates.push(stored);
 
     lastRecordedPoint = {
@@ -1316,43 +1169,21 @@ function recordPoint(point) {
         time: Date.now()
     };
 
-    document.getElementById("trackDistance").textContent =
-        formatDistance(recordedDistance);
-    scheduleRecordedRouteRender();
-}
-
-function scheduleRecordedRouteRender() {
-    if (routeRenderTimer) return;
-    routeRenderTimer = setTimeout(() => {
-        routeRenderTimer = null;
-        updateLine(trackMap, "recorded-route", routeCoordinates);
-    }, 250);
-}
-
-function flushRecordedRouteRender() {
-    if (routeRenderTimer) clearTimeout(routeRenderTimer);
-    routeRenderTimer = null;
     updateLine(trackMap, "recorded-route", routeCoordinates);
+
+    const total = calculateRouteDistance(routeCoordinates);
+    document.getElementById("trackDistance").textContent =
+        formatDistance(total);
 }
 
 function startRecording() {
-    if (!currentPosition || Date.now() - currentPositionUpdatedAt > 15000) {
-        toast("Waiting for a fresh GPS position first.");
-        startWatch();
-        return;
-    }
-    if (currentAccuracy > MAX_ACCURACY) {
-        toast("GPS signal is too weak to start recording accurately.");
-        return;
+    if (routeCoordinates.length === 0 && currentPosition) {
+        routeCoordinates.push(currentPosition);
     }
 
-    if (routeCoordinates.length === 0) {
-        const startPoint = filteredPoint
-            ? filteredPoint.slice()
-            : currentPosition.slice();
-        routeCoordinates.push(startPoint);
-        recordedDistance = 0;
-        updateLine(trackMap, "recorded-route", routeCoordinates);
+    if (!currentPosition) {
+        toast("Waiting for a valid GPS position first.");
+        return;
     }
 
     recording = true;
@@ -1399,7 +1230,6 @@ function finishRecording() {
 
     recording = false;
     paused = false;
-    flushRecordedRouteRender();
 
     document.getElementById("recordButton").disabled = false;
     document.getElementById("pauseButton").disabled = true;
@@ -1452,9 +1282,8 @@ async function saveRoute() {
     const route = {
         name,
         coordinates: routeCoordinates,
-        coordinateOrder: "lnglat",
         createdAt: new Date().toISOString(),
-        distance: recordedDistance,
+        distance: calculateRouteDistance(routeCoordinates),
         duration: elapsedBeforePause
     };
 
@@ -1489,9 +1318,6 @@ function discardRoute() {
 
 function resetTrackingData() {
     routeCoordinates = [];
-    recordedDistance = 0;
-    if (routeRenderTimer) clearTimeout(routeRenderTimer);
-    routeRenderTimer = null;
     filteredPoint = null;
     lastRecordedPoint = null;
 
@@ -1515,7 +1341,6 @@ function resetTrackingData() {
 
 async function renderRoutes() {
     const routes = await getAllRoutes();
-    routes.forEach(normalizeRouteRecord);
 
     const container = document.getElementById("routeList");
     container.innerHTML = "";
@@ -1648,14 +1473,8 @@ async function openRoute(id) {
     currentRouteId = id;
 
     // Support the earlier coordinates field and legacy path field.
-    const routeWasMigrated = normalizeRouteRecord(currentRoute);
-    if (routeWasMigrated) {
-        try {
-            await updateRoute(currentRoute);
-        } catch (error) {
-            console.warn("Could not save route coordinate migration:", error);
-        }
-    }
+    currentRoute.coordinates =
+        currentRoute.coordinates || currentRoute.path || [];
 
     retracing = false;
     retraceProgress = 0;
@@ -1751,151 +1570,6 @@ async function deleteCurrentRoute() {
    RETRACING
 ===================================================== */
 
-function toggleVoiceGuidance() {
-    if (!("speechSynthesis" in window) || typeof SpeechSynthesisUtterance === "undefined") {
-        toast("Voice guidance is not supported by this browser.");
-        return;
-    }
-    voiceEnabled = !voiceEnabled;
-    const button = document.getElementById("voiceButton");
-    button.textContent = voiceEnabled ? "Voice: On" : "Voice: Off";
-    button.setAttribute("aria-pressed", String(voiceEnabled));
-    if (!voiceEnabled) {
-        window.speechSynthesis.cancel();
-        toast("Voice guidance off");
-    } else {
-        toast("Voice guidance on");
-        if (retracing) speakRetraceInstruction("Voice guidance is on.");
-    }
-}
-
-function speakRetraceInstruction(text) {
-    if (!voiceEnabled || !("speechSynthesis" in window) || typeof SpeechSynthesisUtterance === "undefined") return false;
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = navigator.language || "en-US";
-    utterance.rate = 1;
-    utterance.pitch = 1;
-    window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(utterance);
-    lastVoiceAnnouncementAt = Date.now();
-    return true;
-}
-
-function coordinateAtRetraceDistance(distance) {
-    const coords = retraceCoordinates;
-    const cumulative = retraceCumulativeDistances;
-    if (!coords.length) return null;
-    if (distance <= 0) return coords[0];
-    const total = cumulative[cumulative.length - 1] || 0;
-    if (distance >= total) return coords[coords.length - 1];
-
-    let low = 1;
-    let high = cumulative.length - 1;
-    while (low < high) {
-        const mid = Math.floor((low + high) / 2);
-        if (cumulative[mid] < distance) low = mid + 1;
-        else high = mid;
-    }
-    const index = low;
-    const segmentLength = cumulative[index] - cumulative[index - 1];
-    const fraction = segmentLength > 0
-        ? (distance - cumulative[index - 1]) / segmentLength
-        : 0;
-    return [
-        coords[index - 1][0] + (coords[index][0] - coords[index - 1][0]) * fraction,
-        coords[index - 1][1] + (coords[index][1] - coords[index - 1][1]) * fraction
-    ];
-}
-
-function buildTurnInstructions() {
-    retraceCumulativeDistances = [0];
-    for (let i = 1; i < retraceCoordinates.length; i++) {
-        retraceCumulativeDistances.push(
-            retraceCumulativeDistances[i - 1] +
-            distanceBetween(retraceCoordinates[i - 1], retraceCoordinates[i])
-        );
-    }
-
-    turnInstructions = [];
-    const total = retraceCumulativeDistances[retraceCumulativeDistances.length - 1] || 0;
-    let lastTurnDistance = -Infinity;
-
-    for (let distance = 15; distance < total - 15; distance += 8) {
-        const before = coordinateAtRetraceDistance(distance - 12);
-        const pivot = coordinateAtRetraceDistance(distance);
-        const after = coordinateAtRetraceDistance(distance + 12);
-        if (!before || !pivot || !after) continue;
-
-        const incoming = calculateBearing(before, pivot);
-        const outgoing = calculateBearing(pivot, after);
-        const delta = ((outgoing - incoming + 540) % 360) - 180;
-        const magnitude = Math.abs(delta);
-        if (magnitude < 38 || distance - lastTurnDistance < 25) continue;
-
-        turnInstructions.push({
-            distance,
-            direction: magnitude >= 145 ? "turn around" : (delta > 0 ? "right" : "left")
-        });
-        lastTurnDistance = distance;
-    }
-}
-
-function announceRetraceGuidance() {
-    if (!voiceEnabled || !retracing) return;
-    const now = Date.now();
-    if (now - lastVoiceAnnouncementAt < 2500) return;
-
-    for (let i = 0; i < turnInstructions.length; i++) {
-        const turn = turnInstructions[i];
-        const remaining = turn.distance - retraceDistance;
-        if (remaining < -8) continue;
-
-        let stage = null;
-        let phrase = "";
-        if (remaining <= 8) {
-            stage = "now";
-            phrase = turn.direction === "turn around"
-                ? "Turn around now."
-                : `Turn ${turn.direction} now.`;
-        } else if (remaining <= 30) {
-            stage = "soon";
-            phrase = turn.direction === "turn around"
-                ? "In about " + Math.max(10, Math.round(remaining / 5) * 5) + " meters, turn around."
-                : "In about " + Math.max(10, Math.round(remaining / 5) * 5) + " meters, turn " + turn.direction + ".";
-        } else if (remaining <= 80) {
-            stage = "ahead";
-            phrase = turn.direction === "turn around"
-                ? "In about " + Math.round(remaining / 10) * 10 + " meters, turn around."
-                : "In about " + Math.round(remaining / 10) * 10 + " meters, turn " + turn.direction + ".";
-        }
-
-        if (stage) {
-            const key = i + ":" + stage;
-            if (!announcedVoiceCues.has(key)) {
-                if (speakRetraceInstruction(phrase)) announcedVoiceCues.add(key);
-                return;
-            }
-        }
-    }
-
-    const percentage = percentageAtCurrentProgress();
-    const milestones = [25, 50, 75, 90, 95, 98];
-    const reached = milestones.filter(value => percentage >= value);
-    const pending = reached.filter(value => !announcedVoiceCues.has("progress:" + value));
-    if (pending.length) {
-        const milestone = pending[pending.length - 1];
-        if (speakRetraceInstruction(milestone + " percent of the retrace route completed.")) {
-            reached.forEach(value => announcedVoiceCues.add("progress:" + value));
-        }
-    }
-}
-
-function percentageAtCurrentProgress() {
-    return retraceTotalDistance > 0
-        ? Math.min(100, Math.round(retraceDistance / retraceTotalDistance * 100))
-        : 0;
-}
-
 function drawRetraceLines() {
     if (!detailMapReady || !detailMap || !retracing || retraceCoordinates.length < 2) return;
     const index = Math.max(0, Math.min(retraceCoordinates.length - 1, Math.floor(retraceProgress)));
@@ -1910,22 +1584,10 @@ function startRetracing() {
         toast("This route cannot be retraced.");
         return;
     }
-    const savedDistance = calculateRouteDistance(currentRoute.coordinates);
-    if (savedDistance < 15) {
-        document.getElementById("retraceStatus").textContent =
-            "This route is only " + formatDistance(savedDistance) +
-            ". Record a longer route for retracing.";
-        toast("The saved route is too short to retrace reliably.");
-        return;
-    }
 
-    if (!currentPosition || Date.now() - currentPositionUpdatedAt > 15000) {
-        toast("Waiting for a fresh GPS position before retracing.");
+    if (!currentPosition) {
+        toast("Waiting for your GPS position.");
         startWatch();
-        return;
-    }
-    if (currentAccuracy > MAX_ACCURACY) {
-        toast("GPS signal is too weak to start retracing accurately.");
         return;
     }
 
@@ -1935,15 +1597,10 @@ function startRetracing() {
 
     retraceTotalDistance =
         calculateRouteDistance(retraceCoordinates);
-    buildTurnInstructions();
-    announcedVoiceCues = new Set();
-    lastVoiceAnnouncementAt = 0;
 
     retraceProgress = 0;
-    retraceHasPosition = false;
     retraceDistance = 0;
     lastRetraceUpdate = 0;
-    lastRetraceDisplayPosition = null;
 
     retracing = true;
     followUser = true;
@@ -1957,7 +1614,6 @@ function startRetracing() {
     document.getElementById("retraceStatus").textContent =
         "Retracing started. Follow the green line.";
 
-    speakRetraceInstruction("Retracing started. Follow the recorded route back.");
     toast("Retracing started");
     startWatch();
 }
@@ -1996,20 +1652,19 @@ function closestPointOnSegment(p, a, b) {
     };
 }
 
-function findNearestRetracePoint(position, searchEntireRoute = false) {
+function findNearestRetracePoint(position) {
     let best = null;
     let bestDistance = Infinity;
 
     const coords = retraceCoordinates;
 
-    // The first good GPS fix may be anywhere on this saved route.
-    // After that, limit the search window to avoid jumping to another loop.
-    const start = retraceHasPosition && !searchEntireRoute
-        ? Math.max(0, Math.floor(retraceProgress) - 3)
-        : 0;
-    const end = retraceHasPosition && !searchEntireRoute
-        ? Math.min(coords.length - 2, Math.floor(retraceProgress) + 80)
-        : coords.length - 2;
+    // Search the entire route initially. Later, limit the search
+    // to a window near the current progress to prevent jumping.
+    const start = Math.max(0, Math.floor(retraceProgress) - 3);
+    const end = Math.min(
+        coords.length - 2,
+        Math.floor(retraceProgress) + 80
+    );
 
     for (let i = start; i <= end; i++) {
         const result = closestPointOnSegment(
@@ -2038,104 +1693,103 @@ function findNearestRetracePoint(position, searchEntireRoute = false) {
 }
 
 function getDistanceAtProgress(index, t) {
-    const cumulative = retraceCumulativeDistances;
-    if (!cumulative.length) return 0;
-    const safeIndex = Math.max(0, Math.min(cumulative.length - 1, index));
-    if (safeIndex >= cumulative.length - 1) return cumulative[cumulative.length - 1];
-    const segmentLength = cumulative[safeIndex + 1] - cumulative[safeIndex];
-    return cumulative[safeIndex] + segmentLength * Math.max(0, Math.min(1, t));
-}
+    let distance = 0;
 
-function findRetraceCandidate(position) {
-    let nearest = findNearestRetracePoint(position);
-    if (!nearest || nearest.distance <= getRetraceSnapLimit() || !retraceHasPosition) return nearest;
-    const now = Date.now();
-    if (now - lastFullRetraceSearchAt >= 2500) {
-        lastFullRetraceSearchAt = now;
-        const routeWideNearest = findNearestRetracePoint(position, true);
-        if (routeWideNearest && routeWideNearest.distance < nearest.distance) nearest = routeWideNearest;
+    for (let i = 1; i <= index; i++) {
+        distance += distanceBetween(
+            retraceCoordinates[i-1],
+            retraceCoordinates[i]
+        );
     }
-    return nearest;
-}
 
-function getRetraceSnapLimit() {
-    const accuracy = Number.isFinite(currentAccuracy) ? currentAccuracy : MAX_ACCURACY;
-    return Math.max(8, Math.min(30, accuracy + 5));
-}
-
-function getRetraceDisplayPosition(position) {
-    if (!retraceCoordinates.length) return position;
-    const snapLimit = getRetraceSnapLimit();
-    const nearest = findRetraceCandidate(position);
-    if (nearest && nearest.distance <= snapLimit) {
-        lastRetraceDisplayPosition = nearest.point.slice();
-        return lastRetraceDisplayPosition;
+    if (index < retraceCoordinates.length - 1) {
+        distance += distanceBetween(
+            retraceCoordinates[index],
+            retraceCoordinates[index+1]
+        ) * t;
     }
-    return position;
+
+    return distance;
 }
 
 function updateRetracing(position) {
     const now = Date.now();
-    const snapLimit = getRetraceSnapLimit();
-    if (now - lastRetraceUpdate < 300) {
-        return lastRetraceDisplayPosition || position;
-    }
+
+    if (now - lastRetraceUpdate < 300) return;
     lastRetraceUpdate = now;
 
-    let nearest = findRetraceCandidate(position);
-    if (!nearest) return position;
+    const nearest = findNearestRetracePoint(position);
+    if (!nearest) return;
 
     const coords = retraceCoordinates;
-    if (nearest.distance > snapLimit) {
+
+    if (nearest.distance > 60) {
         document.getElementById("retraceStatus").textContent =
-            "You are off route by " + Math.round(nearest.distance) +
+            "You are off route by " +
+            Math.round(nearest.distance) +
             " m. Move towards the green line.";
-        lastRetraceDisplayPosition = null;
-        return position;
+        return;
     }
 
-    // Project the visible marker onto the nearest route segment when GPS is
-    // within the accepted accuracy range. Keep the measured offset in status.
-    lastRetraceDisplayPosition = nearest.point.slice();
-
+    // Do not allow sudden backward or large forward jumps.
     const candidate = nearest.index + nearest.t;
-    if (!retraceHasPosition) {
-        retraceProgress = candidate;
-        retraceHasPosition = true;
-    } else if (candidate > retraceProgress) {
-        retraceProgress = Math.min(candidate, retraceProgress + 8);
+
+    if (candidate > retraceProgress) {
+        retraceProgress = Math.min(
+            candidate,
+            retraceProgress + 8
+        );
     }
 
     const progressIndex = Math.floor(retraceProgress);
     const progressFraction = retraceProgress - progressIndex;
+
     const completed = coords.slice(0, progressIndex + 1);
     const remaining = [];
 
     if (progressIndex < coords.length - 1) {
         const a = coords[progressIndex];
         const b = coords[progressIndex + 1];
+
         const split = [
             a[0] + (b[0] - a[0]) * progressFraction,
             a[1] + (b[1] - a[1]) * progressFraction
         ];
+
         completed.push(split);
-        remaining.push(split, ...coords.slice(progressIndex + 1));
+        remaining.push(split);
+
+        remaining.push(...coords.slice(progressIndex + 1));
     }
 
     updateLine(detailMap, "completed-route", completed);
     updateLine(detailMap, "remaining-route", remaining);
 
-    retraceDistance = getDistanceAtProgress(nearest.index, nearest.t);
+    retraceDistance = getDistanceAtProgress(
+        nearest.index,
+        nearest.t
+    );
+
     const percentage = retraceTotalDistance > 0
-        ? Math.min(100, Math.round(retraceDistance / retraceTotalDistance * 100))
+        ? Math.min(
+            100,
+            Math.round(
+                retraceDistance / retraceTotalDistance * 100
+            )
+        )
         : 0;
-    const remainingDistance = Math.max(0, retraceTotalDistance - retraceDistance);
+
+    const remainingDistance = Math.max(
+        0,
+        retraceTotalDistance - retraceDistance
+    );
 
     document.getElementById("retraceStatus").textContent =
-        percentage + "% completed · " + formatDistance(remainingDistance) +
-        " remaining · " + Math.round(nearest.distance) + " m from route";
-
-    announceRetraceGuidance();
+        percentage + "% completed · " +
+        formatDistance(remainingDistance) +
+        " remaining · " +
+        Math.round(nearest.distance) +
+        " m from route";
 
     if (
         percentage >= 99 &&
@@ -2143,10 +1797,9 @@ function updateRetracing(position) {
     ) {
         document.getElementById("retraceStatus").textContent =
             "You have reached the destination!";
+        toast("Retracing completed");
         stopRetracing(true);
     }
-
-    return lastRetraceDisplayPosition;
 }
 
 function stopRetracing(preserveStatus = false) {
@@ -2158,13 +1811,6 @@ function stopRetracing(preserveStatus = false) {
     if (!preserveStatus) {
         document.getElementById("retraceStatus").textContent =
             "Retracing stopped.";
-        if ("speechSynthesis" in window) window.speechSynthesis.cancel();
-    } else {
-        const completionMessage = announcedVoiceCues.has("progress:98")
-            ? "You have reached your destination."
-            : "98 percent completed. You have reached your destination.";
-        announcedVoiceCues.add("progress:98");
-        speakRetraceInstruction(completionMessage);
     }
 
     updateLine(detailMap, "remaining-route", []);
@@ -2184,14 +1830,6 @@ async function initializeApp() {
     try {
         await openDatabase();
         await renderRoutes();
-
-        const voiceButton = document.getElementById("voiceButton");
-        if (!("speechSynthesis" in window) || typeof SpeechSynthesisUtterance === "undefined") {
-            voiceEnabled = false;
-            voiceButton.textContent = "Voice unavailable";
-            voiceButton.disabled = true;
-            voiceButton.setAttribute("aria-pressed", "false");
-        }
 
         startTimerLoop();
 
