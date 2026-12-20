@@ -476,6 +476,7 @@ let voiceEnabled = true;
 let lastVoiceAnnouncementAt = 0;
 let retraceTotalDistance = 0;
 let lastRetraceUpdate = 0;
+let lastRetraceDisplayPosition = null;
 
 let currentMarkerElement = null;
 let detailMarker = null;
@@ -1111,35 +1112,32 @@ function updateGPSMessage(message) {
 }
 
 function onGPSFix(position) {
-    const longitude = position.coords.longitude;
-    const latitude = position.coords.latitude;
+    const rawPoint = [position.coords.longitude, position.coords.latitude];
     const accuracy = position.coords.accuracy;
-
-    const rawPoint = [longitude, latitude];
-
     currentPosition = rawPoint;
     currentPositionUpdatedAt = Date.now();
     currentAccuracy = accuracy;
 
-    document.getElementById("trackAccuracy").textContent =
-        Math.round(accuracy) + " m";
+    document.getElementById("trackAccuracy").textContent = Math.round(accuracy) + " m";
 
     if (accuracy > MAX_ACCURACY) {
         updateGPSMessage(
             "Weak GPS signal (" + Math.round(accuracy) +
             " m). Move to an open area for better accuracy."
         );
-        updatePositionMarker(rawPoint);
+        const displayPosition = retracing && currentPage === "detail"
+            ? getRetraceDisplayPosition(rawPoint)
+            : rawPoint;
+        updatePositionMarker(displayPosition);
+        if (retracing && currentPage === "detail") {
+            updateMapCamera(detailMap, displayPosition);
+        }
         return;
     }
 
-    updateGPSMessage(
-        "GPS connected. Accuracy: " + Math.round(accuracy) + " m"
-    );
+    updateGPSMessage("GPS connected. Accuracy: " + Math.round(accuracy) + " m");
+    const point = smoothCoordinate(rawPoint);
 
-    let point = smoothCoordinate(rawPoint);
-
-    // Use GPS course as a heading fallback when moving.
     if (
         typeof position.coords.heading === "number" &&
         position.coords.speed > 1.5 &&
@@ -1149,19 +1147,18 @@ function onGPSFix(position) {
         updateCompassDisplay();
     }
 
-    updatePositionMarker(point);
-
-    if (currentPage === "tracking" && tracking) {
+    let displayPosition = point;
+    if (retracing && currentPage === "detail") {
+        displayPosition = updateRetracing(point) || point;
+        updateMapCamera(detailMap, displayPosition);
+    } else if (currentPage === "tracking" && tracking) {
         updateMapCamera(trackMap, point);
     }
 
+    updatePositionMarker(displayPosition);
+
     if (recording && !paused) {
         recordPoint(point);
-    }
-
-    if (retracing && currentPage === "detail") {
-        updateRetracing(point);
-        updateMapCamera(detailMap, point);
     }
 }
 
@@ -1843,6 +1840,7 @@ function startRetracing() {
     retraceHasPosition = false;
     retraceDistance = 0;
     lastRetraceUpdate = 0;
+    lastRetraceDisplayPosition = null;
 
     retracing = true;
     followUser = true;
@@ -1895,7 +1893,7 @@ function closestPointOnSegment(p, a, b) {
     };
 }
 
-function findNearestRetracePoint(position) {
+function findNearestRetracePoint(position, searchEntireRoute = false) {
     let best = null;
     let bestDistance = Infinity;
 
@@ -1903,10 +1901,10 @@ function findNearestRetracePoint(position) {
 
     // The first good GPS fix may be anywhere on this saved route.
     // After that, limit the search window to avoid jumping to another loop.
-    const start = retraceHasPosition
+    const start = retraceHasPosition && !searchEntireRoute
         ? Math.max(0, Math.floor(retraceProgress) - 3)
         : 0;
-    const end = retraceHasPosition
+    const end = retraceHasPosition && !searchEntireRoute
         ? Math.min(coords.length - 2, Math.floor(retraceProgress) + 80)
         : coords.length - 2;
 
@@ -1956,27 +1954,52 @@ function getDistanceAtProgress(index, t) {
     return distance;
 }
 
+function getRetraceDisplayPosition(position) {
+    if (!retraceCoordinates.length) return position;
+    let nearest = findNearestRetracePoint(position);
+    if (nearest && nearest.distance > MAX_ACCURACY && retraceHasPosition) {
+        const routeWideNearest = findNearestRetracePoint(position, true);
+        if (routeWideNearest && routeWideNearest.distance < nearest.distance) {
+            nearest = routeWideNearest;
+        }
+    }
+    if (nearest && nearest.distance <= MAX_ACCURACY) {
+        lastRetraceDisplayPosition = nearest.point.slice();
+        return lastRetraceDisplayPosition;
+    }
+    return position;
+}
+
 function updateRetracing(position) {
     const now = Date.now();
-
-    if (now - lastRetraceUpdate < 300) return;
+    if (now - lastRetraceUpdate < 300) {
+        return lastRetraceDisplayPosition || position;
+    }
     lastRetraceUpdate = now;
 
-    const nearest = findNearestRetracePoint(position);
-    if (!nearest) return;
+    let nearest = findNearestRetracePoint(position);
+    if (!nearest) return position;
 
-    const coords = retraceCoordinates;
-
-    if (nearest.distance > 60) {
-        document.getElementById("retraceStatus").textContent =
-            "You are off route by " +
-            Math.round(nearest.distance) +
-            " m. Move towards the green line.";
-        return;
+    if (nearest.distance > MAX_ACCURACY && retraceHasPosition) {
+        const routeWideNearest = findNearestRetracePoint(position, true);
+        if (routeWideNearest && routeWideNearest.distance < nearest.distance) {
+            nearest = routeWideNearest;
+        }
     }
 
-    // Lock onto the nearest route point first. Then limit forward jumps
-    // so one noisy fix cannot skip a large part of the return path.
+    const coords = retraceCoordinates;
+    if (nearest.distance > MAX_ACCURACY) {
+        document.getElementById("retraceStatus").textContent =
+            "You are off route by " + Math.round(nearest.distance) +
+            " m. Move towards the green line.";
+        lastRetraceDisplayPosition = null;
+        return position;
+    }
+
+    // Project the visible marker onto the nearest route segment when GPS is
+    // within the accepted accuracy range. Keep the measured offset in status.
+    lastRetraceDisplayPosition = nearest.point.slice();
+
     const candidate = nearest.index + nearest.t;
     if (!retraceHasPosition) {
         retraceProgress = candidate;
@@ -1987,53 +2010,32 @@ function updateRetracing(position) {
 
     const progressIndex = Math.floor(retraceProgress);
     const progressFraction = retraceProgress - progressIndex;
-
     const completed = coords.slice(0, progressIndex + 1);
     const remaining = [];
 
     if (progressIndex < coords.length - 1) {
         const a = coords[progressIndex];
         const b = coords[progressIndex + 1];
-
         const split = [
             a[0] + (b[0] - a[0]) * progressFraction,
             a[1] + (b[1] - a[1]) * progressFraction
         ];
-
         completed.push(split);
-        remaining.push(split);
-
-        remaining.push(...coords.slice(progressIndex + 1));
+        remaining.push(split, ...coords.slice(progressIndex + 1));
     }
 
     updateLine(detailMap, "completed-route", completed);
     updateLine(detailMap, "remaining-route", remaining);
 
-    retraceDistance = getDistanceAtProgress(
-        nearest.index,
-        nearest.t
-    );
-
+    retraceDistance = getDistanceAtProgress(nearest.index, nearest.t);
     const percentage = retraceTotalDistance > 0
-        ? Math.min(
-            100,
-            Math.round(
-                retraceDistance / retraceTotalDistance * 100
-            )
-        )
+        ? Math.min(100, Math.round(retraceDistance / retraceTotalDistance * 100))
         : 0;
-
-    const remainingDistance = Math.max(
-        0,
-        retraceTotalDistance - retraceDistance
-    );
+    const remainingDistance = Math.max(0, retraceTotalDistance - retraceDistance);
 
     document.getElementById("retraceStatus").textContent =
-        percentage + "% completed · " +
-        formatDistance(remainingDistance) +
-        " remaining · " +
-        Math.round(nearest.distance) +
-        " m from route";
+        percentage + "% completed · " + formatDistance(remainingDistance) +
+        " remaining · " + Math.round(nearest.distance) + " m from route";
 
     announceRetraceGuidance();
 
@@ -2043,9 +2045,10 @@ function updateRetracing(position) {
     ) {
         document.getElementById("retraceStatus").textContent =
             "You have reached the destination!";
-        toast("Retracing completed");
         stopRetracing(true);
     }
+
+    return lastRetraceDisplayPosition;
 }
 
 function stopRetracing(preserveStatus = false) {
